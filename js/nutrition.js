@@ -1,0 +1,487 @@
+import {
+  ACTIVITY_LEVELS,
+  DIETARY_PATTERNS,
+  KCAL_PER_KG,
+  KCAL_PER_LB,
+  NUTRIENTS
+} from './constants.js';
+import {
+  addDays,
+  createEmptyNutrients,
+  getMonthKey,
+  getWeekStartKey,
+  normalizeNutrients,
+  roundTo,
+  scaleNutrients,
+  sumNutrientList,
+  toLocalDateKey
+} from './utils.js';
+
+export function calculateBMR(profile) {
+  const w = Number(profile.startingWeightKg) || 68;
+  const h = Number(profile.heightCm) || 168;
+  const age = Number(profile.age) || 32;
+  let sexOffset = -78;
+  if (profile.sex === 'male') sexOffset = 5;
+  else if (profile.sex === 'female') sexOffset = -161;
+  return Math.round(10 * w + 6.25 * h - 5 * age + sexOffset);
+}
+
+export function calculateTDEE(profile) {
+  const bmr = calculateBMR(profile);
+  const act = ACTIVITY_LEVELS.find((a) => a.id === profile.activityLevel) || ACTIVITY_LEVELS[2];
+  return Math.round(bmr * act.multiplier);
+}
+
+export function calculateRecommendedTargets(profile) {
+  const tdee = calculateTDEE(profile);
+  const pace = Math.max(100, Math.min(1000, Number(profile.goalPaceKcal) || 400));
+  const minSafe = profile.sex === 'male' ? 1500 : 1200;
+
+  let calories = tdee;
+  if (profile.weightGoal === 'lose') {
+    calories = Math.max(minSafe, tdee - pace);
+  } else if (profile.weightGoal === 'gain') {
+    calories = tdee + pace;
+  }
+
+  const pattern = DIETARY_PATTERNS[profile.dietaryPattern] || DIETARY_PATTERNS.standard;
+  const protein = Math.round((calories * pattern.proteinRatio) / 4);
+  const carbs = Math.round((calories * pattern.carbsRatio) / 4);
+  const fat = Math.round((calories * pattern.fatRatio) / 9);
+  const saturatedFat = Math.round((calories * 0.10) / 9);
+
+  const baseFiber = profile.sex === 'male' ? 34 : 26;
+  const fiber = baseFiber + (pattern.fiberBonus || 0);
+  const sugars = Math.round((calories * 0.10) / 4);
+
+  const age = Number(profile.age) || 32;
+  const ironBase = profile.sex === 'female' && age < 51 ? 18 : 8;
+  const iron = roundTo(ironBase * (pattern.ironMultiplier || 1), 1);
+  const calcium = age > 50 ? 1200 : 1000;
+  const potassium = profile.sex === 'male' ? 3400 : 2600;
+  const vitaminC = profile.sex === 'male' ? 90 : 75;
+  const vitaminD = age > 70 ? 20 : 15;
+  const vitaminB12 = 2.4;
+  const sodium = 2300;
+
+  return {
+    calories,
+    protein,
+    carbs,
+    fat,
+    saturatedFat,
+    fiber,
+    sugars,
+    sodium,
+    potassium,
+    calcium,
+    iron,
+    vitaminC,
+    vitaminD,
+    vitaminB12
+  };
+}
+
+export function getEffectiveTargets(profile) {
+  const recommended = calculateRecommendedTargets(profile);
+  const overrides = profile?.targetOverrides || {};
+  const effective = { ...recommended };
+  for (const n of NUTRIENTS) {
+    const val = overrides[n.key];
+    if (val !== undefined && val !== null && val !== '' && Number.isFinite(Number(val)) && Number(val) > 0) {
+      effective[n.key] = roundTo(Number(val), n.decimals);
+    }
+  }
+  return effective;
+}
+
+export function computeMealTotals(meal) {
+  const itemSum = sumNutrientList((meal?.items || []).map((it) => it.nutrients || it));
+  const portionFactor = (Number(meal?.portionPercent ?? 100) || 100) / 100;
+  return scaleNutrients(itemSum, portionFactor);
+}
+
+export function aggregateByDay(meals = []) {
+  const map = new Map();
+  for (const meal of meals) {
+    const key = meal.dateKey || toLocalDateKey(meal.timestamp);
+    if (!map.has(key)) {
+      map.set(key, {
+        dateKey: key,
+        meals: [],
+        totals: createEmptyNutrients()
+      });
+    }
+    const bucket = map.get(key);
+    bucket.meals.push(meal);
+  }
+  for (const bucket of map.values()) {
+    bucket.meals.sort((a, b) => a.timestamp - b.timestamp);
+    bucket.totals = sumNutrientList(bucket.meals.map((m) => computeMealTotals(m)));
+  }
+  return map;
+}
+
+export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
+  const dayMap = aggregateByDay(meals);
+  const todayKey = toLocalDateKey();
+
+  if (granularity === 'daily') {
+    const points = [];
+    for (let i = 13; i >= 0; i--) {
+      const dk = addDays(todayKey, -i);
+      const entry = dayMap.get(dk);
+      points.push({
+        key: dk,
+        label: dk.slice(5),
+        loggedDays: entry && entry.meals.length > 0 ? 1 : 0,
+        totals: entry ? entry.totals : createEmptyNutrients()
+      });
+    }
+    return points;
+  }
+
+  if (granularity === 'weekly') {
+    const thisWeek = getWeekStartKey(todayKey);
+    const points = [];
+    for (let w = 11; w >= 0; w--) {
+      const startKey = addDays(thisWeek, -w * 7);
+      const dayTotals = [];
+      for (let d = 0; d < 7; d++) {
+        const dk = addDays(startKey, d);
+        const entry = dayMap.get(dk);
+        if (entry && entry.meals.length > 0) dayTotals.push(entry.totals);
+      }
+      const sum = sumNutrientList(dayTotals);
+      const avg = dayTotals.length > 0 ? scaleNutrients(sum, 1 / dayTotals.length) : createEmptyNutrients();
+      points.push({
+        key: startKey,
+        label: startKey.slice(5),
+        loggedDays: dayTotals.length,
+        totals: avg
+      });
+    }
+    return points;
+  }
+
+  // Monthly (12m)
+  const now = new Date();
+  const monthBuckets = [];
+  for (let m = 11; m >= 0; m--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - m, 1, 12, 0, 0);
+    const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+    monthBuckets.push({ key: mKey, label, dayTotals: [] });
+  }
+  const bucketMap = new Map(monthBuckets.map((b) => [b.key, b]));
+  for (const [dk, entry] of dayMap.entries()) {
+    if (entry.meals.length === 0) continue;
+    const mk = getMonthKey(dk);
+    if (bucketMap.has(mk)) bucketMap.get(mk).dayTotals.push(entry.totals);
+  }
+  return monthBuckets.map((b) => {
+    const sum = sumNutrientList(b.dayTotals);
+    const avg = b.dayTotals.length > 0 ? scaleNutrients(sum, 1 / b.dayTotals.length) : createEmptyNutrients();
+    return {
+      key: b.key,
+      label: b.label,
+      loggedDays: b.dayTotals.length,
+      totals: avg
+    };
+  });
+}
+
+export function computeWeightEstimates(meals = [], weighIns = [], profile) {
+  const tdee = calculateTDEE(profile);
+  const dayMap = aggregateByDay(meals);
+  const todayKey = toLocalDateKey();
+
+  const sortedLoggedDays = Array.from(dayMap.values())
+    .filter((d) => d.meals.length > 0)
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  const sortedWeighIns = [...weighIns].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  const calcWindow = (daysBack) => {
+    const cutoff = daysBack ? addDays(todayKey, -(daysBack - 1)) : null;
+    const filtered = cutoff
+      ? sortedLoggedDays.filter((d) => d.dateKey >= cutoff && d.dateKey <= todayKey)
+      : sortedLoggedDays;
+    let balanceKcal = 0;
+    for (const d of filtered) {
+      balanceKcal += (d.totals.calories || 0) - tdee;
+    }
+    const loggedDays = filtered.length;
+    return {
+      loggedDays,
+      windowDays: daysBack || sortedLoggedDays.length,
+      cumulativeBalanceKcal: Math.round(balanceKcal),
+      avgDailyBalanceKcal: loggedDays > 0 ? Math.round(balanceKcal / loggedDays) : 0,
+      estimatedDeltaKg: roundTo(balanceKcal / KCAL_PER_KG, 2),
+      estimatedDeltaLbs: roundTo(balanceKcal / KCAL_PER_LB, 2)
+    };
+  };
+
+  // Build day-by-day predicted vs actual weight series
+  const allDates = [
+    ...sortedLoggedDays.map((d) => d.dateKey),
+    ...sortedWeighIns.map((w) => w.dateKey)
+  ].sort();
+
+  const startDate = allDates.length > 0 ? allDates[0] : addDays(todayKey, -13);
+  const baselineKg =
+    sortedWeighIns.length > 0
+      ? Number(sortedWeighIns[0].weightKg)
+      : Number(profile.startingWeightKg) || 68;
+
+  const weighInByDate = new Map();
+  for (const w of sortedWeighIns) {
+    weighInByDate.set(w.dateKey, Number(w.weightKg));
+  }
+
+  const series = [];
+  let runningKg = baselineKg;
+  let cursor = startDate;
+  let guard = 0;
+  while (cursor <= todayKey && guard < 730) {
+    const dayEntry = dayMap.get(cursor);
+    if (dayEntry && dayEntry.meals.length > 0) {
+      runningKg += (dayEntry.totals.calories - tdee) / KCAL_PER_KG;
+    }
+    series.push({
+      dateKey: cursor,
+      label: cursor.slice(5),
+      predictedKg: roundTo(runningKg, 2),
+      actualKg: weighInByDate.has(cursor) ? roundTo(weighInByDate.get(cursor), 2) : null
+    });
+    cursor = addDays(cursor, 1);
+    guard++;
+  }
+
+  return {
+    tdee,
+    baselineKg,
+    latestActualKg: sortedWeighIns.length > 0 ? sortedWeighIns[sortedWeighIns.length - 1].weightKg : null,
+    latestPredictedKg: series.length > 0 ? series[series.length - 1].predictedKg : baselineKg,
+    windows: {
+      '7d': calcWindow(7),
+      '30d': calcWindow(30),
+      all: calcWindow(null)
+    },
+    series
+  };
+}
+
+export function evaluateNutritionalFlags(meals = [], profile) {
+  const dayMap = aggregateByDay(meals);
+  const todayKey = toLocalDateKey();
+  const targets = getEffectiveTargets(profile);
+  const tdee = calculateTDEE(profile);
+  const pattern = DIETARY_PATTERNS[profile.dietaryPattern] || DIETARY_PATTERNS.standard;
+
+  const getWindowDays = (n) => {
+    const out = [];
+    for (let i = n - 1; i >= 0; i--) {
+      const dk = addDays(todayKey, -i);
+      const entry = dayMap.get(dk);
+      if (entry && entry.meals.length > 0) out.push(entry);
+    }
+    return out;
+  };
+
+  const days3 = getWindowDays(3);
+  const days7 = getWindowDays(7);
+
+  const avgOf = (entries, key) => {
+    if (!entries.length) return null;
+    const sum = entries.reduce((acc, e) => acc + (e.totals[key] || 0), 0);
+    return sum / entries.length;
+  };
+
+  const deficiencies = [];
+  const excesses = [];
+  const streaks = [];
+
+  const has3 = days3.length >= 2;
+  const has7 = days7.length >= 3;
+
+  // Deficiency checks
+  const deficiencySpecs = [
+    { key: 'protein', label: 'Protein', unit: 'g', threshold: 0.78 },
+    { key: 'fiber', label: 'Dietary Fiber', unit: 'g', threshold: 0.75 },
+    { key: 'iron', label: 'Iron', unit: 'mg', threshold: 0.75 },
+    { key: 'vitaminB12', label: 'Vitamin B12', unit: 'mcg', threshold: 0.75 },
+    { key: 'calcium', label: 'Calcium', unit: 'mg', threshold: 0.75 },
+    { key: 'potassium', label: 'Potassium', unit: 'mg', threshold: 0.75 },
+    { key: 'vitaminD', label: 'Vitamin D', unit: 'mcg', threshold: 0.70 }
+  ];
+
+  for (const spec of deficiencySpecs) {
+    const target = targets[spec.key];
+    if (!target) continue;
+    const avg3 = has3 ? avgOf(days3, spec.key) : null;
+    const avg7 = has7 ? avgOf(days7, spec.key) : null;
+    const low3 = avg3 !== null && avg3 < target * spec.threshold;
+    const low7 = avg7 !== null && avg7 < target * spec.threshold;
+
+    if (low3 || low7) {
+      const activeAvg = low7 ? avg7 : avg3;
+      const pct = Math.round((activeAvg / target) * 100);
+      deficiencies.push({
+        key: spec.key,
+        label: spec.label,
+        unit: spec.unit,
+        target,
+        avg3: avg3 !== null ? roundTo(avg3, 1) : null,
+        avg7: avg7 !== null ? roundTo(avg7, 1) : null,
+        pct,
+        windowLabel: low3 && low7 ? '3-day & 7-day' : low7 ? '7-day' : '3-day',
+        severity: pct < 55 ? 'high' : 'moderate',
+        suggestions: pattern.suggestions?.[spec.key] || DIETARY_PATTERNS.standard.suggestions[spec.key]
+      });
+    }
+  }
+
+  // Excess checks
+  const excessSpecs = [
+    { key: 'sodium', label: 'Sodium', unit: 'mg', ratio: 1.08 },
+    { key: 'saturatedFat', label: 'Saturated Fat', unit: 'g', ratio: 1.15 },
+    { key: 'sugars', label: 'Total Sugars', unit: 'g', ratio: 1.15 }
+  ];
+
+  for (const spec of excessSpecs) {
+    const limit = targets[spec.key];
+    if (!limit) continue;
+    const avg3 = has3 ? avgOf(days3, spec.key) : null;
+    const avg7 = has7 ? avgOf(days7, spec.key) : null;
+    const high3 = avg3 !== null && avg3 > limit * spec.ratio;
+    const high7 = avg7 !== null && avg7 > limit * spec.ratio;
+
+    if (high3 || high7) {
+      const activeAvg = high7 ? avg7 : avg3;
+      const pct = Math.round((activeAvg / limit) * 100);
+      excesses.push({
+        key: spec.key,
+        label: spec.label,
+        unit: spec.unit,
+        limit,
+        avg3: avg3 !== null ? roundTo(avg3, 1) : null,
+        avg7: avg7 !== null ? roundTo(avg7, 1) : null,
+        pct,
+        windowLabel: high3 && high7 ? '3-day & 7-day' : high7 ? '7-day' : '3-day',
+        advice:
+          spec.key === 'sodium'
+            ? 'Swap packaged sauces/deli meats for fresh herbs, lemon, and potassium-rich whole foods.'
+            : spec.key === 'saturatedFat'
+              ? 'Shift toward olive oil, nuts, avocado, and leaner protein cuts.'
+              : 'Replace sweetened drinks or desserts with whole fruit and unsweetened yogurt.'
+      });
+    }
+  }
+
+  // Extreme deficit / surplus (> 1 kg or ~2 lbs per week => ~1100 kcal/day; flag at > 1000 kcal/day)
+  const calAvg3 = has3 ? avgOf(days3, 'calories') : null;
+  const calAvg7 = has7 ? avgOf(days7, 'calories') : null;
+  const bal3 = calAvg3 !== null ? calAvg3 - tdee : null;
+  const bal7 = calAvg7 !== null ? calAvg7 - tdee : null;
+
+  if ((bal3 !== null && bal3 < -1000) || (bal7 !== null && bal7 < -1000)) {
+    const activeBal = bal7 !== null && bal7 < -1000 ? bal7 : bal3;
+    excesses.push({
+      key: 'extremeDeficit',
+      label: 'Extreme Calorie Deficit Rate',
+      unit: 'kcal/day',
+      limit: tdee,
+      avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
+      avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
+      pct: Math.round((Math.abs(activeBal) / 1100) * 100),
+      windowLabel: bal3 < -1000 && bal7 < -1000 ? '3-day & 7-day' : bal7 < -1000 ? '7-day' : '3-day',
+      advice: `Your average deficit (${Math.round(activeBal)} kcal/day vs. ${tdee} kcal TDEE) exceeds a 1 kg / 2 lb per week pace. Consider adding nutrient-dense meals to protect muscle mass and energy.`
+    });
+  } else if ((bal3 !== null && bal3 > 1000) || (bal7 !== null && bal7 > 1000)) {
+    const activeBal = bal7 !== null && bal7 > 1000 ? bal7 : bal3;
+    excesses.push({
+      key: 'extremeSurplus',
+      label: 'Extreme Calorie Surplus Rate',
+      unit: 'kcal/day',
+      limit: tdee,
+      avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
+      avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
+      pct: Math.round((activeBal / 1100) * 100),
+      windowLabel: bal3 > 1000 && bal7 > 1000 ? '3-day & 7-day' : bal7 > 1000 ? '7-day' : '3-day',
+      advice: `Your average surplus (+${Math.round(activeBal)} kcal/day vs. ${tdee} kcal TDEE) exceeds a 1 kg / 2 lb per week gain pace.`
+    });
+  }
+
+  // Positive Streaks
+  let loggingStreak = 0;
+  let cursor = dayMap.has(todayKey) ? todayKey : addDays(todayKey, -1);
+  while (dayMap.has(cursor) && dayMap.get(cursor).meals.length > 0 && loggingStreak < 365) {
+    loggingStreak++;
+    cursor = addDays(cursor, -1);
+  }
+  if (loggingStreak >= 2) {
+    streaks.push({
+      title: `${loggingStreak}-Day Logging Streak`,
+      detail: 'Consistent meal tracking improves energy balance and micronutrient accuracy.'
+    });
+  }
+
+  const countStreak = (predicate) => {
+    let count = 0;
+    let d = dayMap.has(todayKey) ? todayKey : addDays(todayKey, -1);
+    while (dayMap.has(d) && dayMap.get(d).meals.length > 0 && count < 365) {
+      if (predicate(dayMap.get(d).totals)) count++;
+      else break;
+      d = addDays(d, -1);
+    }
+    return count;
+  };
+
+  const proteinStreak = countStreak((t) => t.protein >= targets.protein * 0.9);
+  if (proteinStreak >= 2) {
+    streaks.push({
+      title: `${proteinStreak}-Day Protein Goal Streak`,
+      detail: `Reached ≥90% of your ${targets.protein}g daily protein target.`
+    });
+  }
+
+  const fiberStreak = countStreak((t) => t.fiber >= targets.fiber * 0.85);
+  if (fiberStreak >= 2) {
+    streaks.push({
+      title: `${fiberStreak}-Day Fiber Streak`,
+      detail: `Reached ≥85% of your ${targets.fiber}g daily fiber target.`
+    });
+  }
+
+  const sodiumStreak = countStreak((t) => t.sodium > 0 && t.sodium <= targets.sodium);
+  if (sodiumStreak >= 2) {
+    streaks.push({
+      title: `${sodiumStreak}-Day Heart-Smart Sodium Streak`,
+      detail: `Stayed within your ${targets.sodium}mg sodium limit.`
+    });
+  }
+
+  const calStreak = countStreak(
+    (t) => t.calories >= targets.calories * 0.88 && t.calories <= targets.calories * 1.12
+  );
+  if (calStreak >= 2) {
+    streaks.push({
+      title: `${calStreak}-Day Calorie Target Streak`,
+      detail: `Stayed within ±12% of your ${targets.calories} kcal daily goal.`
+    });
+  }
+
+  return {
+    deficiencies,
+    excesses,
+    streaks,
+    meta: {
+      loggedDays3: days3.length,
+      loggedDays7: days7.length,
+      dietaryPatternLabel: pattern.label,
+      enoughData: has3 || has7
+    }
+  };
+}
