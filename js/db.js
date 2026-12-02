@@ -268,17 +268,15 @@ export function detectPossibleEviction(state) {
   if (!dbEmpty) return { detected: false };
 
   const mirror = state.mirror;
-  const hasMirrorHistory = mirror && (mirror.mealCount > 0 || mirror.weighInCount > 0);
-  const hasCloudConfig = Boolean(state.settings?.github?.ownerRepo && state.secrets?.githubToken);
+  const hasMirrorHistory = Boolean(mirror && (mirror.mealCount > 0 || mirror.weighInCount > 0));
+  if (!hasMirrorHistory) return { detected: false };
 
-  if (hasMirrorHistory || hasCloudConfig) {
-    return {
-      detected: true,
-      hasCloudConfig,
-      previousMealCount: mirror?.mealCount || 0,
-      previousWeighInCount: mirror?.weighInCount || 0,
-      latestMealDate: mirror?.latestMealDate || null
-    };
-  }
-  return { detected: false };
+  const hasCloudConfig = Boolean(state.settings?.github?.ownerRepo && state.secrets?.githubToken);
+  return {
+    detected: true,
+    hasCloudConfig,
+    previousMealCount: mirror.mealCount || 0,
+    previousWeighInCount: mirror.weighInCount || 0,
+    latestMealDate: mirror.latestMealDate || null
+  };
 }

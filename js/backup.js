@@ -736,7 +736,13 @@ export class BackupController {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         this.pullFromCloudIfDue('focus');
+      } else if (document.visibilityState === 'hidden') {
+        this.flushPendingLocalSnapshot();
       }
+    });
+
+    window.addEventListener('pagehide', () => {
+      this.flushPendingLocalSnapshot();
     });
 
     window.addEventListener('focus', () => {
@@ -748,6 +754,13 @@ export class BackupController {
         this.pullFromCloudIfDue('poll');
       }
     }, CLOUD_PULL_POLL_MS);
+  }
+
+  flushPendingLocalSnapshot() {
+    if (!this.isDirtyForSnapshot) return;
+    this.isDirtyForSnapshot = false;
+    clearTimeout(this.autoSnapshotTimer);
+    createLocalSnapshot(this.getState(), 'auto-save').catch(() => {});
   }
 
   async checkDailyRollover() {

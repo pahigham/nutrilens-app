@@ -1,7 +1,6 @@
 import {
   buildBackupPayload,
   computeSnapshotDiff,
-  createLocalSnapshot,
   fetchGitHubBackupContent,
   getLocalFolderStatus,
   isFileSystemAccessSupported,
@@ -44,6 +43,16 @@ export class SettingsView {
     this.cloudLoading = false;
     this.cloudError = '';
     this.folderStatus = { supported: isFileSystemAccessSupported(), linked: false, permission: 'none', name: '' };
+  }
+
+  formatBackupTriggerLabel(trigger) {
+    const map = {
+      daily: 'Daily Backup',
+      'auto-save': 'Auto-Saved',
+      'pre-restore': 'Safety Backup',
+      manual: 'Manual Backup'
+    };
+    return map[trigger] || trigger || 'Backup';
   }
 
   async refreshBackupMetadata() {
@@ -231,131 +240,138 @@ export class SettingsView {
         </p>
       </div>
 
-      <!-- 4. Two-Tier Automatic Backup Engine -->
+      <!-- 4. Unified Backups & Cloud Sync -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Two-Tier Automatic Backup &amp; Sync</h2>
-            <p class="card-subtitle">Tier 1: IndexedDB (60 snapshots, SHA-256 deduped) • Tier 2: Private GitHub &amp; Desktop Folder</p>
+            <h2 class="card-title">Backups &amp; Cloud Sync</h2>
+            <p class="card-subtitle">Whenever you log or edit a meal, NutriLens automatically saves a backup on this device and mirrors it to your private GitHub cloud (keeping your iPhone and Mac in sync).</p>
           </div>
         </div>
 
-        <label class="switch-row">
-          <span class="small">Include API keys &amp; GitHub token inside backups/exports (OFF by default for safety)</span>
-          <input id="set-include-secrets" type="checkbox" class="switch-input" ${settings.includeSecretsInBackups ? 'checked' : ''}>
-        </label>
-
-        <!-- Tier 2A: Private GitHub Repo -->
-        <div class="card-muted" style="margin-top: 10px;">
-          <div class="date-bar" style="margin-bottom: 8px;">
-            <strong>Tier 2 — Two-Way Auto-Sync to Private GitHub Repo (Phone ↔ Desktop)</strong>
-            <span class="badge ${syncState.status === 'synced' ? 'badge-success' : syncState.status === 'error' ? 'badge-danger' : syncState.status === 'queued' ? 'badge-warning' : 'badge-neutral'}">${escapeHtml(syncState.status || 'local')}</span>
+        <div class="card-muted">
+          <div class="date-bar small">
+            <span><strong>On this device:</strong> ${this.localBackups.length} saved backup(s)</span>
+            <span class="muted">${this.localBackups[0] ? `Latest ${formatRelativeTime(this.localBackups[0].createdAt)}` : 'None yet'}</span>
           </div>
-          <div class="form-grid form-grid-2">
-            <div class="field">
-              <label class="field-label" for="gh-owner-repo">Repository (<code>owner/repo</code>)</label>
-              <input id="gh-owner-repo" type="text" class="input input-sm" placeholder="username/nutrilens-backups" value="${escapeHtml(settings.github?.ownerRepo || '')}">
-            </div>
-            <div class="field">
-              <label class="field-label" for="gh-branch">Branch</label>
-              <input id="gh-branch" type="text" class="input input-sm" placeholder="main" value="${escapeHtml(settings.github?.branch || 'main')}">
-            </div>
-            <div class="field" style="grid-column: 1 / -1;">
-              <label class="field-label" for="gh-token">Fine-Grained GitHub PAT (<code>Contents: Read and write</code>)</label>
-              <div class="input-with-btn">
-                <input id="gh-token" type="${this.showGhToken ? 'text' : 'password'}" class="input input-sm" placeholder="github_pat_..." value="${escapeHtml(secrets.githubToken || '')}">
-                <button type="button" id="btn-toggle-gh-vis" class="btn btn-xs btn-secondary">${this.showGhToken ? 'Hide' : 'Show'}</button>
-              </div>
-            </div>
-          </div>
-          <label class="switch-row">
-            <span class="small">Enable automatic two-way sync (merges on open/focus &amp; every 2m; pushes changes after 30s + daily <code>backups/YYYY-MM-DD.json</code>)</span>
-            <input id="gh-enabled" type="checkbox" class="switch-input" ${settings.github?.enabled ? 'checked' : ''}>
-          </label>
-          <div class="btn-row">
-            <button type="button" id="btn-save-gh" class="btn btn-sm btn-primary">Save GitHub Config</button>
-            <button type="button" id="btn-sync-gh-now" class="btn btn-sm btn-secondary">Sync Now</button>
-          </div>
-          ${syncState.lastSyncedAt ? `<div class="small muted" style="margin-top: 6px;">Last synced: ${formatRelativeTime(syncState.lastSyncedAt)} (${formatDateTimeShort(syncState.lastSyncedAt)})</div>` : ''}
-          ${syncState.lastPulledAt ? `<div class="small muted">Last checked cloud: ${formatRelativeTime(syncState.lastPulledAt)}</div>` : ''}
-          ${syncState.lastError ? `<div class="small" style="color: var(--danger); margin-top: 4px;">${escapeHtml(syncState.lastError)}</div>` : ''}
-          <details style="margin-top: 8px;">
-            <summary>GitHub Fine-Grained Token Setup Guide</summary>
-            <ol class="small muted" style="margin: 6px 0 0; padding-left: 18px;">
-              <li>Create a <strong>private</strong> GitHub repo (e.g. <code>yourname/nutrilens-backups</code>) initialized with a README so <code>main</code> exists.</li>
-              <li>Go to GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.</li>
-              <li>Scope to <em>Only select repositories</em> → pick your backup repo, and grant <strong>Contents: Read and write</strong>.</li>
-            </ol>
-          </details>
-        </div>
-
-        <!-- Tier 2B: Desktop Chrome Auto-Folder Sync -->
-        <div class="card-muted" style="margin-top: 10px;">
-          <div class="date-bar" style="margin-bottom: 6px;">
-            <strong>Desktop Chrome Auto-Folder Sync</strong>
-            <span class="badge ${this.folderStatus.linked ? 'badge-success' : 'badge-neutral'}">
-              ${!this.folderStatus.supported ? 'Desktop Chrome Only' : this.folderStatus.linked ? this.folderStatus.permission : 'Not Linked'}
+          <div class="date-bar small" style="margin-top: 6px;">
+            <span><strong>Cloud Sync (GitHub):</strong> ${settings.github?.enabled && settings.github?.ownerRepo && secrets.githubToken ? `<code>${escapeHtml(settings.github.ownerRepo)}</code>` : 'Not connected'}</span>
+            <span class="badge ${syncState.status === 'synced' ? 'badge-success' : syncState.status === 'error' ? 'badge-danger' : syncState.status === 'queued' ? 'badge-warning' : 'badge-neutral'}">
+              ${syncState.lastSyncedAt && settings.github?.enabled ? `Synced ${formatRelativeTime(syncState.lastSyncedAt)}` : escapeHtml(syncState.status || 'local')}
             </span>
           </div>
-          ${this.folderStatus.supported ? `
-            <p class="small muted" style="margin: 0 0 8px;">
-              Automatically write timestamped JSON backups into a chosen local folder (e.g., iCloud Drive or Google Drive desktop folder).
-              ${this.folderStatus.linked ? `Linked: <code>${escapeHtml(this.folderStatus.name)}</code>` : ''}
-            </p>
-            <div class="btn-row">
-              <button type="button" id="btn-link-folder" class="btn btn-sm btn-secondary">${this.folderStatus.linked ? 'Change Folder' : 'Link Local Backup Folder'}</button>
-              ${this.folderStatus.linked ? `
-                <button type="button" id="btn-write-folder-now" class="btn btn-sm btn-secondary">Write Backup Now</button>
-                <button type="button" id="btn-unlink-folder" class="btn btn-sm btn-ghost">Unlink</button>
-              ` : ''}
+          ${syncState.lastError ? `<div class="small" style="color: var(--danger); margin-top: 6px;">${escapeHtml(syncState.lastError)}</div>` : ''}
+          <div class="btn-row" style="margin-top: 10px;">
+            <button type="button" id="btn-backup-sync-now" class="btn btn-sm btn-primary">Back Up &amp; Sync Now</button>
+            ${this.backupTab === 'cloud' ? `<button type="button" id="btn-refresh-cloud" class="btn btn-sm btn-secondary">Refresh Cloud List</button>` : ''}
+          </div>
+        </div>
+
+        <details style="margin-top: 12px;" ${settings.github?.enabled && settings.github?.ownerRepo && secrets.githubToken ? '' : 'open'}>
+          <summary>Cloud Sync Settings (GitHub)</summary>
+          <div class="card-muted" style="margin-top: 8px;">
+            <div class="form-grid form-grid-2">
+              <div class="field">
+                <label class="field-label" for="gh-owner-repo">Repository (<code>owner/repo</code>)</label>
+                <input id="gh-owner-repo" type="text" class="input input-sm" placeholder="username/nutrilens-data" value="${escapeHtml(settings.github?.ownerRepo || '')}">
+              </div>
+              <div class="field">
+                <label class="field-label" for="gh-branch">Branch</label>
+                <input id="gh-branch" type="text" class="input input-sm" placeholder="main" value="${escapeHtml(settings.github?.branch || 'main')}">
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label class="field-label" for="gh-token">Fine-Grained GitHub PAT (<code>Contents: Read and write</code>)</label>
+                <div class="input-with-btn">
+                  <input id="gh-token" type="${this.showGhToken ? 'text' : 'password'}" class="input input-sm" placeholder="github_pat_..." value="${escapeHtml(secrets.githubToken || '')}">
+                  <button type="button" id="btn-toggle-gh-vis" class="btn btn-xs btn-secondary">${this.showGhToken ? 'Hide' : 'Show'}</button>
+                </div>
+              </div>
             </div>
-            ${this.folderStatus.linked ? `
-              <label class="switch-row" style="margin-top: 6px;">
-                <span class="small">Auto-write to linked folder on edits</span>
-                <input id="set-folder-enabled" type="checkbox" class="switch-input" ${settings.localFolderSync?.enabled ? 'checked' : ''}>
+            <label class="switch-row">
+              <span class="small">Enable automatic two-way sync (syncs on open/focus, every 2m, and 30s after edits)</span>
+              <input id="gh-enabled" type="checkbox" class="switch-input" ${settings.github?.enabled ? 'checked' : ''}>
+            </label>
+            <div class="btn-row">
+              <button type="button" id="btn-save-gh" class="btn btn-sm btn-primary">Save Cloud Settings</button>
+            </div>
+            <details style="margin-top: 8px;">
+              <summary>GitHub Fine-Grained Token Setup Guide</summary>
+              <ol class="small muted" style="margin: 6px 0 0; padding-left: 18px;">
+                <li>Create a <strong>private</strong> GitHub repo (e.g. <code>yourname/nutrilens-data</code>) with a README so <code>main</code> exists.</li>
+                <li>Go to GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens.</li>
+                <li>Scope to <em>Only select repositories</em> → pick your data repo, and grant <strong>Contents: Read and write</strong>.</li>
+              </ol>
+            </details>
+          </div>
+        </details>
+
+        <div style="margin-top: 14px;">
+          <div class="section-label">Restore a Previous Backup</div>
+          <p class="small muted" style="margin: 0 0 10px;">Choose any recent backup below to restore your meals, weigh-ins, and profile. Your current data is always saved as a <strong>Safety Backup</strong> first so you can undo anytime.</p>
+
+          <div class="segmented" style="margin-bottom: 12px;">
+            <button type="button" class="seg-btn ${this.backupTab === 'local' ? 'active' : ''}" data-bak-tab="local">On This Device (${this.localBackups.length})</button>
+            <button type="button" class="seg-btn ${this.backupTab === 'cloud' ? 'active' : ''}" data-bak-tab="cloud">In Cloud (GitHub)</button>
+          </div>
+
+          ${this.backupTab === 'local' ? this.renderLocalBackupList() : this.renderCloudBackupList()}
+        </div>
+
+        <details style="margin-top: 14px;">
+          <summary>Advanced &amp; Danger Zone</summary>
+          <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 10px;">
+            <div class="card-muted">
+              <div class="date-bar" style="margin-bottom: 6px;">
+                <strong>Desktop Chrome Auto-Folder Sync</strong>
+                <span class="badge ${this.folderStatus.linked ? 'badge-success' : 'badge-neutral'}">
+                  ${!this.folderStatus.supported ? 'Desktop Chrome Only' : this.folderStatus.linked ? this.folderStatus.permission : 'Not Linked'}
+                </span>
+              </div>
+              ${this.folderStatus.supported ? `
+                <p class="small muted" style="margin: 0 0 8px;">
+                  Optional: also write JSON backup files into a folder on this computer (e.g., iCloud Drive or Google Drive).
+                  ${this.folderStatus.linked ? `Linked: <code>${escapeHtml(this.folderStatus.name)}</code>` : ''}
+                </p>
+                <div class="btn-row">
+                  <button type="button" id="btn-link-folder" class="btn btn-sm btn-secondary">${this.folderStatus.linked ? 'Change Folder' : 'Link Local Backup Folder'}</button>
+                  ${this.folderStatus.linked ? `
+                    <button type="button" id="btn-write-folder-now" class="btn btn-sm btn-secondary">Write Backup Now</button>
+                    <button type="button" id="btn-unlink-folder" class="btn btn-sm btn-ghost">Unlink</button>
+                  ` : ''}
+                </div>
+                ${this.folderStatus.linked ? `
+                  <label class="switch-row" style="margin-top: 6px;">
+                    <span class="small">Auto-write to linked folder on edits</span>
+                    <input id="set-folder-enabled" type="checkbox" class="switch-input" ${settings.localFolderSync?.enabled ? 'checked' : ''}>
+                  </label>
+                ` : ''}
+              ` : `
+                <p class="small muted" style="margin: 0;">Available in Desktop Chrome/Edge via the File System Access API.</p>
+              `}
+            </div>
+
+            <label class="switch-row">
+              <span class="small">Include API keys &amp; GitHub token inside backups/exports (OFF by default for safety)</span>
+              <input id="set-include-secrets" type="checkbox" class="switch-input" ${settings.includeSecretsInBackups ? 'checked' : ''}>
+            </label>
+
+            <div class="btn-row">
+              <button type="button" id="btn-export-json" class="btn btn-sm btn-secondary">Download Backup File (.json)</button>
+              <label class="btn btn-sm btn-secondary" style="cursor:pointer;">
+                Import Backup File (.json)
+                <input id="input-import-json" type="file" accept=".json,application/json" class="hidden">
               </label>
-            ` : ''}
-          ` : `
-            <p class="small muted" style="margin: 0;">Progressive enhancement available in Desktop Chrome/Edge via the File System Access API (<code>showDirectoryPicker</code>).</p>
-          `}
-        </div>
-      </div>
+              <button type="button" id="btn-load-demo" class="btn btn-sm btn-secondary">Load 10-Day Sample Data</button>
+            </div>
 
-      <!-- 5. Backup History & One-Click Restore -->
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Backup History &amp; Restore</h2>
-            <p class="card-subtitle">Restoring always creates a <code>pre-restore</code> safety snapshot first.</p>
+            <div class="card-muted" style="border-color: rgba(220, 38, 38, 0.3);">
+              <div class="small muted" style="margin-bottom: 8px;">
+                <strong>Clear All Meals &amp; Weigh-Ins:</strong> Removes all meals &amp; weigh-ins from this device (and syncs the reset to GitHub). A <strong>Safety Backup</strong> is automatically saved on this device first so you can restore it above.
+              </div>
+              <button type="button" id="btn-clear-all" class="btn btn-sm btn-danger">Clear All Meals &amp; Weigh-Ins</button>
+            </div>
           </div>
-          <div class="btn-row">
-            <button type="button" id="btn-take-snapshot" class="btn btn-xs btn-primary">+ Snapshot Now</button>
-            ${this.backupTab === 'cloud' ? `<button type="button" id="btn-refresh-cloud" class="btn btn-xs btn-secondary">Refresh Cloud</button>` : ''}
-          </div>
-        </div>
-
-        <div class="segmented" style="margin-bottom: 12px;">
-          <button type="button" class="seg-btn ${this.backupTab === 'local' ? 'active' : ''}" data-bak-tab="local">Local Snapshots (${this.localBackups.length})</button>
-          <button type="button" class="seg-btn ${this.backupTab === 'cloud' ? 'active' : ''}" data-bak-tab="cloud">Cloud / GitHub History</button>
-        </div>
-
-        ${this.backupTab === 'local' ? this.renderLocalBackupList() : this.renderCloudBackupList()}
-      </div>
-
-      <!-- 6. Manual Export / Import & Demo Dataset -->
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Manual Export / Import &amp; Sample Data</h2>
-        </div>
-        <div class="btn-row">
-          <button type="button" id="btn-export-json" class="btn btn-secondary">Export Full JSON</button>
-          <label class="btn btn-secondary" style="cursor:pointer;">
-            Import JSON
-            <input id="input-import-json" type="file" accept=".json,application/json" class="hidden">
-          </label>
-          <button type="button" id="btn-load-demo" class="btn btn-secondary">Load 10-Day Demo Dataset</button>
-          <button type="button" id="btn-clear-all" class="btn btn-danger">Clear All Data</button>
-        </div>
+        </details>
       </div>
     `;
 
@@ -364,26 +380,27 @@ export class SettingsView {
 
   renderLocalBackupList() {
     if (!this.localBackups.length) {
-      return `<div class="card-muted small muted">No local snapshots yet. Snapshots are created automatically on your first daily edit and every 10 minutes after edits.</div>`;
+      return `<div class="card-muted small muted">No backups on this device yet. Your first meal or profile edit automatically creates a backup after 30 seconds.</div>`;
     }
     return `
       <div class="backup-list">
         ${this.localBackups.map((b) => {
           const range = b.dateRangeStart ? `${b.dateRangeStart} → ${b.dateRangeEnd}` : 'Empty';
+          const label = this.formatBackupTriggerLabel(b.trigger);
           return `
             <div class="backup-row">
               <div class="backup-row-top">
                 <div>
                   <strong>${escapeHtml(formatDateTimeShort(b.createdAt))}</strong>
-                  <span class="badge badge-info" style="margin-left: 6px;">${escapeHtml(b.trigger)}</span>
+                  <span class="badge badge-info" style="margin-left: 6px;">${escapeHtml(label)}</span>
                   <div class="small muted num">${b.mealCount} meals • ${b.weighInCount} weigh-ins • ${escapeHtml(range)} • ${formatBytes(b.sizeBytes)}</div>
                 </div>
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn-xs btn-secondary" data-local-preview="${escapeHtml(b.id)}">Preview Summary</button>
-                <button type="button" class="btn btn-xs btn-secondary" data-local-compare="${escapeHtml(b.id)}">Compare Changes</button>
-                <button type="button" class="btn btn-xs btn-primary" data-local-restore="${escapeHtml(b.id)}">Restore This Version</button>
-                <button type="button" class="btn btn-xs btn-ghost" data-local-download="${escapeHtml(b.id)}">Download JSON</button>
+                <button type="button" class="btn btn-xs btn-secondary" data-local-preview="${escapeHtml(b.id)}">Preview</button>
+                <button type="button" class="btn btn-xs btn-secondary" data-local-compare="${escapeHtml(b.id)}">Compare</button>
+                <button type="button" class="btn btn-xs btn-primary" data-local-restore="${escapeHtml(b.id)}">Restore</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-local-download="${escapeHtml(b.id)}">Download</button>
               </div>
             </div>
           `;
@@ -395,7 +412,7 @@ export class SettingsView {
   renderCloudBackupList() {
     const state = this.ctx.getState();
     if (!state.settings?.github?.ownerRepo || !state.secrets?.githubToken) {
-      return `<div class="card-muted small muted">Configure your private GitHub repository and Personal Access Token above to browse off-device backups and commit history.</div>`;
+      return `<div class="card-muted small muted">Open <strong>Cloud Sync Settings (GitHub)</strong> above to connect your private GitHub repository.</div>`;
     }
     if (this.cloudLoading) {
       return `<div class="card-muted small"><span class="spinner"></span> Fetching GitHub backup history…</div>`;
@@ -404,7 +421,7 @@ export class SettingsView {
       return `<div class="card-muted small" style="color: var(--danger);">${escapeHtml(this.cloudError)}</div>`;
     }
     if (!this.cloudBackups.length) {
-      return `<div class="card-muted small muted">No cloud backups found yet. Click <strong>Sync Now</strong> or <strong>Refresh Cloud</strong>.</div>`;
+      return `<div class="card-muted small muted">No cloud backups found yet. Tap <strong>Back Up &amp; Sync Now</strong> or <strong>Refresh Cloud List</strong>.</div>`;
     }
     return `
       <div class="backup-list">
@@ -422,10 +439,10 @@ export class SettingsView {
               </div>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-xs btn-secondary" data-cloud-preview="${idx}">Preview Summary</button>
-              <button type="button" class="btn btn-xs btn-secondary" data-cloud-compare="${idx}">Compare Changes</button>
-              <button type="button" class="btn btn-xs btn-primary" data-cloud-restore="${idx}">Restore This Version</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-cloud-download="${idx}">Download JSON</button>
+              <button type="button" class="btn btn-xs btn-secondary" data-cloud-preview="${idx}">Preview</button>
+              <button type="button" class="btn btn-xs btn-secondary" data-cloud-compare="${idx}">Compare</button>
+              <button type="button" class="btn btn-xs btn-primary" data-cloud-restore="${idx}">Restore</button>
+              <button type="button" class="btn btn-xs btn-ghost" data-cloud-download="${idx}">Download</button>
             </div>
           </div>
         `).join('')}
@@ -617,31 +634,38 @@ export class SettingsView {
       await this.ctx.updateSettings({ includeSecretsInBackups: e.target.checked });
     });
 
+    this.container.querySelector('#btn-backup-sync-now')?.addEventListener('click', async () => {
+      const repoInput = this.container.querySelector('#gh-owner-repo');
+      if (repoInput) {
+        const ownerRepo = repoInput.value.trim();
+        const branch = this.container.querySelector('#gh-branch').value.trim() || 'main';
+        const githubToken = this.container.querySelector('#gh-token').value.trim();
+        const enabled = this.container.querySelector('#gh-enabled').checked;
+        if (ownerRepo && githubToken) {
+          await this.ctx.saveGitHubConfig({ ownerRepo, branch, githubToken, enabled }, { silent: true });
+        }
+      }
+      const res = await this.ctx.backupAndSyncNow();
+      if (!res.ghConfigured) {
+        this.ctx.toast(res.localSkipped ? 'Device backup is already up to date.' : 'Saved backup on this device.', 'success');
+      } else if (res.cloudRes?.ok) {
+        if (res.cloudRes.upToDate) this.ctx.toast('Device backup & GitHub cloud are up to date.', 'success');
+        else if (res.cloudRes.pushed) this.ctx.toast('Saved device backup & synced to GitHub.', 'success');
+        else this.ctx.toast('Backup & two-way sync complete.', 'success');
+      } else if (res.cloudRes?.queued) {
+        this.ctx.toast('Saved on this device (offline — cloud sync queued).', 'warning');
+      } else if (res.cloudRes?.error) {
+        this.ctx.toast(`Device backup saved; cloud error: ${res.cloudRes.error}`, 'error');
+      }
+      this.render();
+    });
+
     this.container.querySelector('#btn-save-gh')?.addEventListener('click', async () => {
       const ownerRepo = this.container.querySelector('#gh-owner-repo').value.trim();
       const branch = this.container.querySelector('#gh-branch').value.trim() || 'main';
       const githubToken = this.container.querySelector('#gh-token').value.trim();
       const enabled = this.container.querySelector('#gh-enabled').checked;
       await this.ctx.saveGitHubConfig({ ownerRepo, branch, githubToken, enabled });
-      this.render();
-    });
-
-    this.container.querySelector('#btn-sync-gh-now')?.addEventListener('click', async () => {
-      const ownerRepo = this.container.querySelector('#gh-owner-repo').value.trim();
-      const branch = this.container.querySelector('#gh-branch').value.trim() || 'main';
-      const githubToken = this.container.querySelector('#gh-token').value.trim();
-      const enabled = this.container.querySelector('#gh-enabled').checked;
-      await this.ctx.saveGitHubConfig({ ownerRepo, branch, githubToken, enabled }, { silent: true });
-      const res = await this.ctx.syncGitHubNow();
-      if (res?.ok) {
-        if (res.upToDate) this.ctx.toast('Already up to date with GitHub.', 'success');
-        else if (res.pushed && !res.pulled) this.ctx.toast('Synced local changes to GitHub.', 'success');
-        else if (!res.pushed && !res.pulled) this.ctx.toast('Two-way sync complete.', 'success');
-      } else if (res?.queued) {
-        this.ctx.toast('Offline — sync queued.', 'warning');
-      } else if (res?.error) {
-        this.ctx.toast(res.error, 'error');
-      }
       this.render();
     });
 
@@ -691,34 +715,27 @@ export class SettingsView {
       });
     });
 
-    this.container.querySelector('#btn-take-snapshot')?.addEventListener('click', async () => {
-      const res = await createLocalSnapshot(this.ctx.getState(), 'manual');
-      if (res.skipped) this.ctx.toast('Data is identical to the latest snapshot (deduplicated).');
-      else this.ctx.toast('Local snapshot created.', 'success');
-      this.render();
-    });
-
     this.container.querySelector('#btn-refresh-cloud')?.addEventListener('click', () => this.loadCloudHistory());
 
     // Local snapshot actions
     this.container.querySelectorAll('[data-local-preview]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const snap = this.localBackups.find((b) => b.id === btn.getAttribute('data-local-preview'));
-        if (snap) this.showPreviewModal(`Local Snapshot (${snap.trigger})`, snap.payload);
+        if (snap) this.showPreviewModal(`Device Backup (${this.formatBackupTriggerLabel(snap.trigger)})`, snap.payload);
       });
     });
 
     this.container.querySelectorAll('[data-local-compare]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const snap = this.localBackups.find((b) => b.id === btn.getAttribute('data-local-compare'));
-        if (snap) this.showCompareModal(`Local Snapshot (${snap.trigger})`, snap.payload);
+        if (snap) this.showCompareModal(`Device Backup (${this.formatBackupTriggerLabel(snap.trigger)})`, snap.payload);
       });
     });
 
     this.container.querySelectorAll('[data-local-restore]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const snap = this.localBackups.find((b) => b.id === btn.getAttribute('data-local-restore'));
-        if (snap && confirm(`Restore snapshot from ${formatDateTimeShort(snap.createdAt)}? A pre-restore snapshot of your current data will be saved first.`)) {
+        if (snap && confirm(`Restore backup from ${formatDateTimeShort(snap.createdAt)}? A Safety Backup of your current data will be saved on this device first.`)) {
           await this.ctx.restoreBackup(snap.payload);
           this.render();
         }
@@ -824,7 +841,7 @@ export class SettingsView {
     });
 
     this.container.querySelector('#btn-clear-all')?.addEventListener('click', async () => {
-      if (confirm('Clear all meals and weigh-ins? A pre-restore snapshot will be saved in Local Snapshots first.')) {
+      if (confirm('Clear all meals and weigh-ins? A Safety Backup of your current data will be saved on this device first so you can undo anytime.')) {
         await this.ctx.clearAllData();
         this.render();
       }

@@ -84,6 +84,7 @@ class NutriLensApp {
       saveAISettings: (cfg) => this.saveAISettings(cfg),
       saveGitHubConfig: (cfg, opts) => this.saveGitHubConfig(cfg, opts),
       syncGitHubNow: () => this.backupController.triggerCloudSyncNow('manual'),
+      backupAndSyncNow: () => this.backupAndSyncNow(),
       restoreBackup: (payload) => this.restoreBackup(payload),
       loadDemoDataset: () => this.loadDemoDataset(),
       clearAllData: () => this.clearAllData()
@@ -98,7 +99,6 @@ class NutriLensApp {
     };
 
     this.bindShellEvents();
-    this.checkEvictionRecovery();
     this.updateSyncPill();
     this.updateAlertBadge();
     this.navigate('today');
@@ -111,6 +111,7 @@ class NutriLensApp {
     ) {
       await this.backupController.syncTwoWay({ reason: 'startup', pushIfDirty: false });
     }
+    this.checkEvictionRecovery();
     await this.backupController.checkDailyRollover();
     setInterval(() => this.updateSyncPill(), 30000);
   }
@@ -231,25 +232,25 @@ class NutriLensApp {
     pill.className = 'sync-pill';
     if (!ghEnabled) {
       pill.classList.add('sync-pill-local');
-      txt.textContent = 'Local Backup';
+      txt.textContent = 'Data saved locally';
       return;
     }
 
     if (sync.status === 'syncing') {
       pill.classList.add('sync-pill-syncing');
-      txt.textContent = 'Syncing…';
+      txt.textContent = 'Syncing data…';
     } else if (sync.status === 'queued' || !navigator.onLine) {
       pill.classList.add('sync-pill-queued');
       txt.textContent = 'Offline — queued';
     } else if (sync.status === 'error') {
       pill.classList.add('sync-pill-error');
-      txt.textContent = 'Sync error';
+      txt.textContent = 'Data sync error';
     } else if (sync.lastSyncedAt) {
       pill.classList.add('sync-pill-synced');
-      txt.textContent = `Synced • ${formatRelativeTime(sync.lastSyncedAt)}`;
+      txt.textContent = `Data synced • ${formatRelativeTime(sync.lastSyncedAt)}`;
     } else {
       pill.classList.add('sync-pill-local');
-      txt.textContent = 'GitHub Ready';
+      txt.textContent = 'Cloud sync ready';
     }
   }
 
@@ -341,6 +342,22 @@ class NutriLensApp {
         await this.backupController.syncTwoWay({ reason: 'config-connect', pushIfDirty: false });
       }
     }
+  }
+
+  async backupAndSyncNow() {
+    const localRes = await createLocalSnapshot(this.state, 'manual');
+    const ghConfigured = Boolean(
+      this.state.settings?.github?.ownerRepo && this.state.secrets?.githubToken
+    );
+    let cloudRes = null;
+    if (ghConfigured) {
+      cloudRes = await this.backupController.triggerCloudSyncNow('manual');
+    }
+    return {
+      localSkipped: Boolean(localRes?.skipped),
+      ghConfigured,
+      cloudRes
+    };
   }
 
   async restoreBackup(rawPayload) {

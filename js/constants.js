@@ -155,7 +155,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const RETENTION_MAX_SNAPSHOTS = 60;
-export const AUTO_SNAPSHOT_DEBOUNCE_MS = 10 * 60 * 1000;
+export const AUTO_SNAPSHOT_DEBOUNCE_MS = 30 * 1000;
 export const CLOUD_SYNC_DEBOUNCE_MS = 30 * 1000;
 export const CLOUD_PULL_POLL_MS = 2 * 60 * 1000;
 export const CLOUD_PULL_THROTTLE_MS = 15 * 1000;
