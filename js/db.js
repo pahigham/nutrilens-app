@@ -204,14 +204,15 @@ export async function requestPersistentStorage() {
 }
 
 export async function loadInitialAppState() {
-  const [meals, weighIns, profile, settings, syncState, deletedIds, alertState] = await Promise.all([
+  const [meals, weighIns, profile, settings, syncState, deletedIds, alertState, customFoods] = await Promise.all([
     getAllMeals(),
     getAllWeighIns(),
     getMeta('profile', null),
     getMeta('settings', null),
     getMeta('syncState', null),
     getMeta('deletedIds', null),
-    getMeta('alertState', null)
+    getMeta('alertState', null),
+    getMeta('customFoods', [])
   ]);
 
   const mergedProfile = {
@@ -246,13 +247,16 @@ export async function loadInitialAppState() {
 
   const normalizedDeletedIds = {
     meals: { ...(deletedIds?.meals || {}) },
-    weighIns: { ...(deletedIds?.weighIns || {}) }
+    weighIns: { ...(deletedIds?.weighIns || {}) },
+    customFoods: { ...(deletedIds?.customFoods || {}) }
   };
 
   const normalizedAlertState = {
     read: { ...(alertState?.read || {}) },
     dismissed: { ...(alertState?.dismissed || {}) }
   };
+
+  const normalizedCustomFoods = Array.isArray(customFoods) ? customFoods : [];
 
   const secrets = readSecrets();
   const mirror = readMirror();
@@ -266,6 +270,7 @@ export async function loadInitialAppState() {
     syncState: mergedSyncState,
     deletedIds: normalizedDeletedIds,
     alertState: normalizedAlertState,
+    customFoods: normalizedCustomFoods,
     mirror
   };
 }

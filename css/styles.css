@@ -587,10 +587,10 @@ html, body {
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 0.83rem;
+  font-size: 0.79rem;
   font-weight: 600;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 4px;
 }
 
 .seg-btn.active {
@@ -1209,6 +1209,100 @@ html, body {
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+}
+
+/* Quick Foods Offline Logging */
+.quick-foods-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.quick-search-wrap {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.quick-search-wrap .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-food-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.quick-food-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+
+.quick-food-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-food-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.quick-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  border: 1px solid rgba(15, 118, 110, 0.25);
+}
+
+.quick-tray-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.qty-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Backup History Rows */

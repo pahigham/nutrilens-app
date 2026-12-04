@@ -39,7 +39,8 @@ export function pruneDeletedIds(deletedIds = {}, now = Date.now()) {
   };
   return {
     meals: cleanBucket(deletedIds?.meals),
-    weighIns: cleanBucket(deletedIds?.weighIns)
+    weighIns: cleanBucket(deletedIds?.weighIns),
+    customFoods: cleanBucket(deletedIds?.customFoods)
   };
 }
 
@@ -55,6 +56,7 @@ export function buildBackupPayload(state, { includeSecrets = false } = {}) {
     settings: settingsCopy,
     meals,
     weighIns,
+    customFoods: [...(state.customFoods || [])],
     deletedIds: pruneDeletedIds(state.deletedIds)
   };
 
@@ -232,8 +234,9 @@ export async function restoreFromPayload(rawPayload, currentState) {
   const data = validated.data;
   const restoredMeals = data.meals || [];
   const restoredWeighIns = data.weighIns || [];
+  const restoredCustomFoods = Array.isArray(data.customFoods) ? data.customFoods : (currentState.customFoods || []);
   const restoredProfile = { ...currentState.profile, ...(data.profile || {}) };
-  const restoredDeletedIds = pruneDeletedIds(data.deletedIds || { meals: {}, weighIns: {} });
+  const restoredDeletedIds = pruneDeletedIds(data.deletedIds || { meals: {}, weighIns: {}, customFoods: {} });
   const restoredSettings = {
     ...currentState.settings,
     ...(data.settings || {}),
@@ -250,6 +253,7 @@ export async function restoreFromPayload(rawPayload, currentState) {
   await Promise.all([
     replaceAllMeals(restoredMeals),
     replaceAllWeighIns(restoredWeighIns),
+    setMeta('customFoods', restoredCustomFoods),
     setMeta('profile', restoredProfile),
     setMeta('settings', restoredSettings),
     setMeta('deletedIds', restoredDeletedIds)
@@ -273,6 +277,7 @@ export async function restoreFromPayload(rawPayload, currentState) {
   return {
     meals: restoredMeals,
     weighIns: restoredWeighIns,
+    customFoods: restoredCustomFoods,
     profile: restoredProfile,
     settings: restoredSettings,
     secrets: restoredSecrets,
@@ -297,9 +302,9 @@ export function mergeAppStates(localState, remotePayloadRaw) {
 
   const localDeleted = pruneDeletedIds(localState.deletedIds);
   const remoteDeleted = pruneDeletedIds(remoteData.deletedIds);
-  const mergedDeletedIds = { meals: {}, weighIns: {} };
+  const mergedDeletedIds = { meals: {}, weighIns: {}, customFoods: {} };
 
-  for (const bucket of ['meals', 'weighIns']) {
+  for (const bucket of ['meals', 'weighIns', 'customFoods']) {
     const ids = new Set([
       ...Object.keys(localDeleted[bucket] || {}),
       ...Object.keys(remoteDeleted[bucket] || {})
@@ -361,6 +366,13 @@ export function mergeAppStates(localState, remotePayloadRaw) {
   );
   weighMerge.merged.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
 
+  const customFoodsMerge = mergeCollection(
+    localState.customFoods || [],
+    remoteData.customFoods || [],
+    mergedDeletedIds.customFoods
+  );
+  customFoodsMerge.merged.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+
   // Profile merge (device-local settings & secrets are intentionally NOT overwritten)
   const localProfile = { ...DEFAULT_PROFILE, ...(localState.profile || {}) };
   const remoteProfile = { ...DEFAULT_PROFILE, ...(remoteData.profile || {}) };
@@ -389,12 +401,15 @@ export function mergeAppStates(localState, remotePayloadRaw) {
     mealMerge.removed > 0 ||
     weighMerge.pulled > 0 ||
     weighMerge.removed > 0 ||
+    customFoodsMerge.pulled > 0 ||
+    customFoodsMerge.removed > 0 ||
     profilePulled ||
     deletedChangedLocally;
 
   const remoteNeedsPush =
     mealMerge.pushed > 0 ||
     weighMerge.pushed > 0 ||
+    customFoodsMerge.pushed > 0 ||
     profileNeedsPush ||
     deletedNeedsPush;
 
@@ -402,6 +417,7 @@ export function mergeAppStates(localState, remotePayloadRaw) {
     merged: {
       meals: mealMerge.merged,
       weighIns: weighMerge.merged,
+      customFoods: customFoodsMerge.merged,
       profile: mergedProfile,
       deletedIds: mergedDeletedIds
     },
@@ -412,6 +428,8 @@ export function mergeAppStates(localState, remotePayloadRaw) {
       removedMeals: mealMerge.removed,
       pulledWeighIns: weighMerge.pulled,
       removedWeighIns: weighMerge.removed,
+      pulledCustomFoods: customFoodsMerge.pulled,
+      removedCustomFoods: customFoodsMerge.removed,
       profilePulled
     }
   };
@@ -916,11 +934,13 @@ export class BackupController {
           await Promise.all([
             replaceAllMeals(mergeRes.merged.meals),
             replaceAllWeighIns(mergeRes.merged.weighIns),
+            setMeta('customFoods', mergeRes.merged.customFoods),
             setMeta('profile', mergeRes.merged.profile),
             setMeta('deletedIds', mergeRes.merged.deletedIds)
           ]);
           state.meals = mergeRes.merged.meals;
           state.weighIns = mergeRes.merged.weighIns;
+          state.customFoods = mergeRes.merged.customFoods;
           state.profile = mergeRes.merged.profile;
           state.deletedIds = mergeRes.merged.deletedIds;
           writeMirror(state);
@@ -961,6 +981,8 @@ export class BackupController {
         stats.removedMeals > 0 ||
         stats.pulledWeighIns > 0 ||
         stats.removedWeighIns > 0 ||
+        stats.pulledCustomFoods > 0 ||
+        stats.removedCustomFoods > 0 ||
         stats.profilePulled;
 
       return { ok: true, pulled: pulledAny, pushed: shouldPush, stats };

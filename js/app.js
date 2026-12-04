@@ -26,6 +26,7 @@ import {
   generateId,
   kgToLbs,
   lbsToKg,
+  normalizeNutrients,
   roundTo,
   toLocalDateKey
 } from './utils.js';
@@ -88,6 +89,8 @@ class NutriLensApp {
       restoreBackup: (payload) => this.restoreBackup(payload),
       loadDemoDataset: () => this.loadDemoDataset(),
       clearAllData: () => this.clearAllData(),
+      saveCustomFood: (food) => this.saveCustomFood(food),
+      removeCustomFood: (id) => this.removeCustomFood(id),
       markAlertRead: (id) => this.markAlertRead(id),
       markAllAlertsRead: (ids) => this.markAllAlertsRead(ids),
       dismissAlert: (id) => this.dismissAlert(id),
@@ -139,6 +142,7 @@ class NutriLensApp {
     if (stats.pulledMeals) parts.push(`${stats.pulledMeals} meal(s)`);
     if (stats.removedMeals) parts.push(`${stats.removedMeals} deleted`);
     if (stats.pulledWeighIns) parts.push(`${stats.pulledWeighIns} weigh-in(s)`);
+    if (stats.pulledCustomFoods) parts.push(`${stats.pulledCustomFoods} saved food(s)`);
     if (stats.profilePulled) parts.push('profile');
     if (parts.length > 0) {
       this.showToast(`Synced from GitHub: ${parts.join(', ')}`, 'success');
@@ -417,6 +421,50 @@ class NutriLensApp {
     this.views[this.activeView].render();
   }
 
+  async saveCustomFood(food) {
+    const item = {
+      id: food.id || generateId('food'),
+      name: String(food.name || 'Custom Food').trim(),
+      category: food.category || 'snacks',
+      portionDescription: String(food.portionDescription || '1 serving').trim(),
+      estimatedGrams: Number(food.estimatedGrams) || 0,
+      aliases: Array.isArray(food.aliases) ? food.aliases : [],
+      nutrients: normalizeNutrients(food.nutrients),
+      custom: true,
+      updatedAt: Date.now()
+    };
+    this.state.customFoods = Array.isArray(this.state.customFoods) ? this.state.customFoods : [];
+    const idx = this.state.customFoods.findIndex((f) => f.id === item.id);
+    if (idx >= 0) this.state.customFoods[idx] = item;
+    else this.state.customFoods.unshift(item);
+
+    this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
+    this.state.deletedIds.customFoods = this.state.deletedIds.customFoods || {};
+    delete this.state.deletedIds.customFoods[item.id];
+
+    await Promise.all([
+      setMeta('customFoods', this.state.customFoods),
+      setMeta('deletedIds', this.state.deletedIds)
+    ]);
+    this.showToast(`Saved "${item.name}" to Quick Foods.`, 'success');
+    this.refreshMirrorAndNotify('custom-food-save');
+    return item;
+  }
+
+  async removeCustomFood(id) {
+    if (!id) return;
+    this.state.customFoods = (this.state.customFoods || []).filter((f) => f.id !== id);
+    this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
+    this.state.deletedIds.customFoods = this.state.deletedIds.customFoods || {};
+    this.state.deletedIds.customFoods[id] = Date.now();
+    await Promise.all([
+      setMeta('customFoods', this.state.customFoods),
+      setMeta('deletedIds', this.state.deletedIds)
+    ]);
+    this.showToast('Removed from Quick Foods.');
+    this.refreshMirrorAndNotify('custom-food-delete');
+  }
+
   async updateProfile(patch) {
     this.state.profile = { ...this.state.profile, ...patch, updatedAt: Date.now() };
     await setMeta('profile', this.state.profile);
@@ -472,10 +520,11 @@ class NutriLensApp {
     const restored = await restoreFromPayload(rawPayload, this.state);
     this.state.meals = restored.meals;
     this.state.weighIns = restored.weighIns;
+    this.state.customFoods = restored.customFoods || [];
     this.state.profile = restored.profile;
     this.state.settings = restored.settings;
     this.state.secrets = restored.secrets;
-    this.state.deletedIds = restored.deletedIds || { meals: {}, weighIns: {} };
+    this.state.deletedIds = restored.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
     this.applyTheme(this.state.settings.theme);
     this.updateAlertBadge();
     this.updateSyncPill();
