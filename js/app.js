@@ -19,7 +19,7 @@ import {
   writeSecrets
 } from './db.js';
 import { buildDemoDataset } from './demoData.js';
-import { evaluateNutritionalFlags } from './nutrition.js';
+import { evaluateNutritionalFlags, getAlertId } from './nutrition.js';
 import {
   escapeHtml,
   formatRelativeTime,
@@ -87,7 +87,13 @@ class NutriLensApp {
       backupAndSyncNow: () => this.backupAndSyncNow(),
       restoreBackup: (payload) => this.restoreBackup(payload),
       loadDemoDataset: () => this.loadDemoDataset(),
-      clearAllData: () => this.clearAllData()
+      clearAllData: () => this.clearAllData(),
+      markAlertRead: (id) => this.markAlertRead(id),
+      markAllAlertsRead: (ids) => this.markAllAlertsRead(ids),
+      dismissAlert: (id) => this.dismissAlert(id),
+      dismissAllAlerts: (ids) => this.dismissAllAlerts(ids),
+      restoreAlert: (id) => this.restoreAlert(id),
+      restoreAllAlerts: () => this.restoreAllAlerts()
     };
 
     this.views = {
@@ -254,13 +260,115 @@ class NutriLensApp {
     }
   }
 
+  ensureAlertState() {
+    if (!this.state.alertState) {
+      this.state.alertState = { read: {}, dismissed: {} };
+    } else {
+      this.state.alertState.read = this.state.alertState.read || {};
+      this.state.alertState.dismissed = this.state.alertState.dismissed || {};
+    }
+    return this.state.alertState;
+  }
+
+  pruneResolvedAlerts(activeIdSet) {
+    const alertState = this.ensureAlertState();
+    let changed = false;
+    for (const id of Object.keys(alertState.read)) {
+      if (!activeIdSet.has(id)) {
+        delete alertState.read[id];
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(alertState.dismissed)) {
+      if (!activeIdSet.has(id)) {
+        delete alertState.dismissed[id];
+        changed = true;
+      }
+    }
+    if (changed) {
+      setMeta('alertState', alertState).catch(() => {});
+    }
+  }
+
   updateAlertBadge() {
     const badge = document.getElementById('nav-alerts-badge');
     if (!badge || !this.state) return;
     const { deficiencies, excesses, meta } = evaluateNutritionalFlags(this.state.meals, this.state.profile);
-    const count = meta.enoughData ? deficiencies.length + excesses.length : 0;
-    badge.textContent = String(count);
-    badge.classList.toggle('hidden', count === 0);
+    if (!meta.enoughData) {
+      badge.textContent = '0';
+      badge.classList.add('hidden');
+      return;
+    }
+    const alertState = this.ensureAlertState();
+    const activeIds = [
+      ...excesses.map((ex) => getAlertId('excess', ex.key)),
+      ...deficiencies.map((def) => getAlertId('deficiency', def.key))
+    ];
+    this.pruneResolvedAlerts(new Set(activeIds));
+    const unreadCount = activeIds.filter(
+      (id) => !alertState.read[id] && !alertState.dismissed[id]
+    ).length;
+    badge.textContent = String(unreadCount);
+    badge.classList.toggle('hidden', unreadCount === 0);
+  }
+
+  async markAlertRead(id) {
+    if (!id) return;
+    const alertState = this.ensureAlertState();
+    alertState.read[id] = Date.now();
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+  }
+
+  async markAllAlertsRead(ids = []) {
+    const alertState = this.ensureAlertState();
+    const now = Date.now();
+    for (const id of ids) {
+      alertState.read[id] = now;
+    }
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+    this.showToast('All alerts marked as read.', 'success');
+  }
+
+  async dismissAlert(id) {
+    if (!id) return;
+    const alertState = this.ensureAlertState();
+    const now = Date.now();
+    alertState.dismissed[id] = now;
+    alertState.read[id] = now;
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+    this.showToast('Alert dismissed.');
+  }
+
+  async dismissAllAlerts(ids = []) {
+    const alertState = this.ensureAlertState();
+    const now = Date.now();
+    for (const id of ids) {
+      alertState.dismissed[id] = now;
+      alertState.read[id] = now;
+    }
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+    this.showToast('All active alerts dismissed.');
+  }
+
+  async restoreAlert(id) {
+    if (!id) return;
+    const alertState = this.ensureAlertState();
+    delete alertState.dismissed[id];
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+    this.showToast('Alert restored.');
+  }
+
+  async restoreAllAlerts() {
+    const alertState = this.ensureAlertState();
+    alertState.dismissed = {};
+    await setMeta('alertState', alertState);
+    this.updateAlertBadge();
+    this.showToast('Dismissed alerts restored.', 'success');
   }
 
   refreshMirrorAndNotify(reason) {
@@ -385,7 +493,12 @@ class NutriLensApp {
     const now = Date.now();
     demo.meals = demo.meals.map((m) => ({ ...m, updatedAt: m.updatedAt || now }));
     demo.weighIns = demo.weighIns.map((w) => ({ ...w, updatedAt: w.updatedAt || now }));
-    await Promise.all([replaceAllMeals(demo.meals), replaceAllWeighIns(demo.weighIns)]);
+    this.state.alertState = { read: {}, dismissed: {} };
+    await Promise.all([
+      replaceAllMeals(demo.meals),
+      replaceAllWeighIns(demo.weighIns),
+      setMeta('alertState', this.state.alertState)
+    ]);
     this.state.meals = demo.meals;
     this.state.weighIns = demo.weighIns;
     this.showToast(`Loaded ${demo.meals.length} sample meals across 10 days.`, 'success');
@@ -398,10 +511,12 @@ class NutriLensApp {
     this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {} };
     for (const m of this.state.meals) this.state.deletedIds.meals[m.id] = now;
     for (const w of this.state.weighIns) this.state.deletedIds.weighIns[w.id] = now;
+    this.state.alertState = { read: {}, dismissed: {} };
     await Promise.all([
       replaceAllMeals([]),
       replaceAllWeighIns([]),
-      setMeta('deletedIds', this.state.deletedIds)
+      setMeta('deletedIds', this.state.deletedIds),
+      setMeta('alertState', this.state.alertState)
     ]);
     this.state.meals = [];
     this.state.weighIns = [];

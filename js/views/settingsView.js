@@ -75,9 +75,9 @@ export class SettingsView {
     const displayWeight = isImperial ? roundTo(kgToLbs(profile.startingWeightKg), 1) : roundTo(profile.startingWeightKg, 1);
 
     const activeModelId =
-      settings.geminiModel === 'custom' && settings.customGeminiModel
-        ? settings.customGeminiModel
-        : settings.geminiModel || 'gemini-2.5-flash';
+      settings.geminiModel === 'custom'
+        ? (settings.customGeminiModel || 'custom model')
+        : (settings.geminiModel || 'gemini-2.5-flash');
 
     this.container.innerHTML = `
       <!-- 1. Gemini AI Configuration -->
@@ -530,9 +530,11 @@ export class SettingsView {
   }
 
   bindEvents() {
-    this.container.querySelector('#btn-toggle-key-vis')?.addEventListener('click', () => {
+    this.container.querySelector('#btn-toggle-key-vis')?.addEventListener('click', (e) => {
       this.showApiKey = !this.showApiKey;
-      this.render();
+      const keyInput = this.container.querySelector('#set-gemini-key');
+      if (keyInput) keyInput.type = this.showApiKey ? 'text' : 'password';
+      e.currentTarget.textContent = this.showApiKey ? 'Hide' : 'Show';
     });
 
     this.container.querySelector('#btn-toggle-gh-vis')?.addEventListener('click', () => {
@@ -540,10 +542,22 @@ export class SettingsView {
       this.render();
     });
 
-    this.container.querySelector('#set-gemini-model')?.addEventListener('change', (e) => {
+    const syncTestGeminiButton = () => {
+      const selEl = this.container.querySelector('#set-gemini-model');
+      const custEl = this.container.querySelector('#set-custom-model');
       const wrap = this.container.querySelector('#custom-model-wrap');
-      if (wrap) wrap.classList.toggle('hidden', e.target.value !== 'custom');
-    });
+      const testBtn = this.container.querySelector('#btn-test-gemini');
+      const sel = selEl?.value || 'gemini-2.5-flash';
+      const cust = custEl?.value.trim() || '';
+      if (wrap) wrap.classList.toggle('hidden', sel !== 'custom');
+      if (testBtn && !testBtn.disabled) {
+        const displayModel = sel === 'custom' ? (cust || 'custom model') : sel;
+        testBtn.textContent = `Test Connection (${displayModel})`;
+      }
+    };
+
+    this.container.querySelector('#set-gemini-model')?.addEventListener('change', syncTestGeminiButton);
+    this.container.querySelector('#set-custom-model')?.addEventListener('input', syncTestGeminiButton);
 
     this.container.querySelector('#btn-save-ai')?.addEventListener('click', async () => {
       const apiKey = this.container.querySelector('#set-gemini-key').value.trim();
@@ -553,16 +567,26 @@ export class SettingsView {
       this.render();
     });
 
-    this.container.querySelector('#btn-test-gemini')?.addEventListener('click', async () => {
+    this.container.querySelector('#btn-test-gemini')?.addEventListener('click', async (e) => {
       const apiKey = this.container.querySelector('#set-gemini-key').value.trim();
       const sel = this.container.querySelector('#set-gemini-model').value;
       const cust = this.container.querySelector('#set-custom-model').value.trim();
-      const model = sel === 'custom' && cust ? cust : sel;
+      if (sel === 'custom' && !cust) {
+        this.ctx.toast('Enter a Custom Model ID before testing the connection.', 'warning');
+        return;
+      }
+      const model = sel === 'custom' ? cust : sel;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = `Testing ${model}…`;
       try {
         await testGeminiConnection({ apiKey, model });
         this.ctx.toast(`Connected to ${model} successfully!`, 'success');
       } catch (err) {
         this.ctx.toast(err.message || 'Gemini connection test failed.', 'error');
+      } finally {
+        btn.disabled = false;
+        syncTestGeminiButton();
       }
     });
 

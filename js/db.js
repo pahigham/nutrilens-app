@@ -204,13 +204,14 @@ export async function requestPersistentStorage() {
 }
 
 export async function loadInitialAppState() {
-  const [meals, weighIns, profile, settings, syncState, deletedIds] = await Promise.all([
+  const [meals, weighIns, profile, settings, syncState, deletedIds, alertState] = await Promise.all([
     getAllMeals(),
     getAllWeighIns(),
     getMeta('profile', null),
     getMeta('settings', null),
     getMeta('syncState', null),
-    getMeta('deletedIds', null)
+    getMeta('deletedIds', null),
+    getMeta('alertState', null)
   ]);
 
   const mergedProfile = {
@@ -248,6 +249,11 @@ export async function loadInitialAppState() {
     weighIns: { ...(deletedIds?.weighIns || {}) }
   };
 
+  const normalizedAlertState = {
+    read: { ...(alertState?.read || {}) },
+    dismissed: { ...(alertState?.dismissed || {}) }
+  };
+
   const secrets = readSecrets();
   const mirror = readMirror();
 
@@ -259,6 +265,7 @@ export async function loadInitialAppState() {
     secrets,
     syncState: mergedSyncState,
     deletedIds: normalizedDeletedIds,
+    alertState: normalizedAlertState,
     mirror
   };
 }

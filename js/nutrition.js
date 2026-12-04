@@ -273,6 +273,10 @@ export function computeWeightEstimates(meals = [], weighIns = [], profile) {
   };
 }
 
+export function getAlertId(kind, key) {
+  return `${kind}:${key}`;
+}
+
 export function evaluateNutritionalFlags(meals = [], profile) {
   const dayMap = aggregateByDay(meals);
   const todayKey = toLocalDateKey();
