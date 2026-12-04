@@ -9,7 +9,8 @@ export const FOOD_CATEGORIES = [
   { id: 'snacks', label: 'Snacks & Nuts' },
   { id: 'protein', label: 'Protein' },
   { id: 'spreads', label: 'Spreads & Sides' },
-  { id: 'drinks', label: 'Drinks' }
+  { id: 'drinks', label: 'Drinks' },
+  { id: 'supplements', label: 'Vitamins & Supplements' }
 ];
 
 export const CATEGORY_DEFAULT_ICONS = {
@@ -20,13 +21,14 @@ export const CATEGORY_DEFAULT_ICONS = {
   protein: '🍗',
   spreads: '🧈',
   drinks: '☕',
+  supplements: '💊',
   saved: '⭐',
   all: '🍽️'
 };
 
 export const CUSTOM_FOOD_ICON_CHOICES = [
   '🍎', '🍌', '🍊', '🥗', '🍞', '🍘', '🧀', '🥚',
-  '🥣', '🥜', '🍫', '🍗', '🐟', '🧈', '☕', '🍽️'
+  '🥣', '🥜', '🍫', '🍗', '🐟', '🧈', '☕', '💊', '🍽️'
 ];
 
 export function getCategoryDefaultIcon(category) {
@@ -630,6 +632,111 @@ export const COMMON_FOODS = [
     nutrients: n({ calories: 153, protein: 1.6, carbs: 12.6, fat: 0, saturatedFat: 0, fiber: 0, sugars: 0, sodium: 14, potassium: 96, calcium: 14, iron: 0.1, vitaminC: 0, vitaminD: 0, vitaminB12: 0.1 })
   }
 ];
+
+export const SUPPLEMENT_PRESETS = [
+  {
+    id: 'supp_multivitamin',
+    name: 'Daily Multivitamin',
+    icon: '💊',
+    category: 'supplements',
+    portionDescription: '1 tablet/capsule',
+    estimatedGrams: 1,
+    aliases: ['multivitamin', 'multi', 'vitamin', 'vitamins', 'supplement', 'pill'],
+    nutrients: n({ calories: 0, vitaminC: 90, vitaminD: 20, vitaminB12: 6, iron: 9, calcium: 150, potassium: 80 })
+  },
+  {
+    id: 'supp_multivitamin_iron_free',
+    name: 'Daily Multivitamin (Iron-Free)',
+    icon: '💊',
+    category: 'supplements',
+    portionDescription: '1 tablet/capsule',
+    estimatedGrams: 1,
+    aliases: ['multivitamin', 'iron free', 'vitamin', 'supplement'],
+    nutrients: n({ calories: 0, vitaminC: 90, vitaminD: 20, vitaminB12: 6, iron: 0, calcium: 150, potassium: 80 })
+  },
+  {
+    id: 'supp_multivitamin_high_potency',
+    name: 'High-Potency Multivitamin',
+    icon: '💊',
+    category: 'supplements',
+    portionDescription: '2 capsules (full daily dose)',
+    estimatedGrams: 2,
+    aliases: ['multivitamin', 'high potency', 'two per day', '2 a day', 'vitamin'],
+    nutrients: n({ calories: 0, vitaminC: 180, vitaminD: 25, vitaminB12: 24, iron: 18, calcium: 200, potassium: 99 })
+  },
+  {
+    id: 'supp_vit_d_1000',
+    name: 'Vitamin D3 (1000 IU)',
+    icon: '☀️',
+    category: 'supplements',
+    portionDescription: '1 softgel (25 mcg)',
+    estimatedGrams: 1,
+    aliases: ['vitamin d', 'vitamin d3', 'd3', '1000 iu'],
+    nutrients: n({ calories: 0, vitaminD: 25 })
+  },
+  {
+    id: 'supp_vit_d_2000',
+    name: 'Vitamin D3 (2000 IU)',
+    icon: '☀️',
+    category: 'supplements',
+    portionDescription: '1 softgel (50 mcg)',
+    estimatedGrams: 1,
+    aliases: ['vitamin d', 'vitamin d3', 'd3', '2000 iu'],
+    nutrients: n({ calories: 0, vitaminD: 50 })
+  },
+  {
+    id: 'supp_vit_b12',
+    name: 'Vitamin B12',
+    icon: '💊',
+    category: 'supplements',
+    portionDescription: '1 tablet (500 mcg)',
+    estimatedGrams: 1,
+    aliases: ['vitamin b12', 'b12', 'methylcobalamin'],
+    nutrients: n({ calories: 0, vitaminB12: 500 })
+  },
+  {
+    id: 'supp_vit_c',
+    name: 'Vitamin C (500 mg)',
+    icon: '🍊',
+    category: 'supplements',
+    portionDescription: '1 tablet',
+    estimatedGrams: 1,
+    aliases: ['vitamin c', 'ascorbic acid'],
+    nutrients: n({ calories: 0, vitaminC: 500 })
+  },
+  {
+    id: 'supp_calcium_d',
+    name: 'Calcium + Vitamin D',
+    icon: '🦴',
+    category: 'supplements',
+    portionDescription: '1 tablet',
+    estimatedGrams: 2,
+    aliases: ['calcium', 'calcium d', 'bone'],
+    nutrients: n({ calories: 0, calcium: 500, vitaminD: 10 })
+  },
+  {
+    id: 'supp_iron',
+    name: 'Iron Supplement (18 mg)',
+    icon: '💊',
+    category: 'supplements',
+    portionDescription: '1 tablet',
+    estimatedGrams: 1,
+    aliases: ['iron', 'ferrous'],
+    nutrients: n({ calories: 0, iron: 18 })
+  },
+  {
+    id: 'supp_omega3',
+    name: 'Omega-3 Fish Oil',
+    icon: '🐟',
+    category: 'supplements',
+    portionDescription: '1 softgel (1000 mg)',
+    estimatedGrams: 1,
+    aliases: ['omega 3', 'fish oil', 'epa', 'dha'],
+    nutrients: n({ calories: 10, fat: 1, saturatedFat: 0.2 })
+  }
+];
+
+COMMON_FOODS.push(...SUPPLEMENT_PRESETS);
 
 export function scaleFoodToMealItem(food, quantity = 1) {
   const qty = Math.max(0.1, Number(quantity) || 1);

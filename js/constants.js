@@ -23,7 +23,8 @@ export const MEAL_TYPES = [
   { id: 'breakfast', label: 'Breakfast' },
   { id: 'lunch', label: 'Lunch' },
   { id: 'dinner', label: 'Dinner' },
-  { id: 'snack', label: 'Snack' }
+  { id: 'snack', label: 'Snack' },
+  { id: 'supplement', label: 'Supplement' }
 ];
 
 export const ACTIVITY_LEVELS = [
@@ -135,6 +136,7 @@ export const DEFAULT_PROFILE = {
   goalPaceKcal: 400,
   dietaryPattern: 'standard',
   targetOverrides: {},
+  dailySupplements: [],
   updatedAt: 0
 };
 

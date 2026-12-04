@@ -102,7 +102,18 @@ export function computeMealTotals(meal) {
   return scaleNutrients(itemSum, portionFactor);
 }
 
-export function aggregateByDay(meals = []) {
+export function computeDailySupplementTotals(profile) {
+  const active = (profile?.dailySupplements || []).filter((s) => s && s.enabled !== false);
+  if (!active.length) return createEmptyNutrients();
+  return sumNutrientList(
+    active.map((s) => {
+      const qty = Math.max(0.25, Number(s.quantity) || 1);
+      return scaleNutrients(normalizeNutrients(s.nutrients), qty);
+    })
+  );
+}
+
+export function aggregateByDay(meals = [], profile = null) {
   const map = new Map();
   for (const meal of meals) {
     const key = meal.dateKey || toLocalDateKey(meal.timestamp);
@@ -116,15 +127,20 @@ export function aggregateByDay(meals = []) {
     const bucket = map.get(key);
     bucket.meals.push(meal);
   }
+  const suppTotals = profile ? computeDailySupplementTotals(profile) : null;
+  const hasSupps = Boolean(suppTotals && Object.values(suppTotals).some((v) => v > 0));
   for (const bucket of map.values()) {
     bucket.meals.sort((a, b) => a.timestamp - b.timestamp);
-    bucket.totals = sumNutrientList(bucket.meals.map((m) => computeMealTotals(m)));
+    bucket.totals = sumNutrientList([
+      ...bucket.meals.map((m) => computeMealTotals(m)),
+      ...(hasSupps ? [suppTotals] : [])
+    ]);
   }
   return map;
 }
 
 export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
-  const dayMap = aggregateByDay(meals);
+  const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
 
   if (granularity === 'daily') {
@@ -194,7 +210,7 @@ export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
 
 export function computeWeightEstimates(meals = [], weighIns = [], profile) {
   const tdee = calculateTDEE(profile);
-  const dayMap = aggregateByDay(meals);
+  const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
 
   const sortedLoggedDays = Array.from(dayMap.values())
@@ -278,7 +294,7 @@ export function getAlertId(kind, key) {
 }
 
 export function evaluateNutritionalFlags(meals = [], profile) {
-  const dayMap = aggregateByDay(meals);
+  const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
   const targets = getEffectiveTargets(profile);
   const tdee = calculateTDEE(profile);
@@ -485,7 +501,8 @@ export function evaluateNutritionalFlags(meals = [], profile) {
       loggedDays3: days3.length,
       loggedDays7: days7.length,
       dietaryPatternLabel: pattern.label,
-      enoughData: has3 || has7
+      enoughData: has3 || has7,
+      activeSupplementsCount: (profile?.dailySupplements || []).filter((s) => s && s.enabled !== false).length
     }
   };
 }

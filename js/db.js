@@ -218,7 +218,8 @@ export async function loadInitialAppState() {
   const mergedProfile = {
     ...DEFAULT_PROFILE,
     ...(profile || {}),
-    targetOverrides: { ...(profile?.targetOverrides || {}) }
+    targetOverrides: { ...(profile?.targetOverrides || {}) },
+    dailySupplements: Array.isArray(profile?.dailySupplements) ? profile.dailySupplements : []
   };
 
   const mergedSettings = {

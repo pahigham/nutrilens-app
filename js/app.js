@@ -19,6 +19,7 @@ import {
   writeSecrets
 } from './db.js';
 import { buildDemoDataset } from './demoData.js';
+import { SUPPLEMENT_PRESETS } from './foods.js';
 import { evaluateNutritionalFlags, getAlertId } from './nutrition.js';
 import {
   escapeHtml,
@@ -75,6 +76,7 @@ class NutriLensApp {
       openModal: (html) => this.openModal(html),
       closeModal: () => this.closeModal(),
       openWeighInModal: () => this.openWeighInModal(),
+      openSupplementsModal: () => this.openSupplementsModal(),
       saveMeal: (meal) => this.saveMeal(meal),
       editMeal: (meal) => this.editMeal(meal),
       removeMeal: (id) => this.removeMeal(id),
@@ -668,6 +670,257 @@ class NutriLensApp {
       this.refreshMirrorAndNotify('weighin-save');
       this.views[this.activeView].render();
     });
+  }
+
+  openSupplementsModal() {
+    let customFormOpen = false;
+
+    const formatSuppSummary = (supp) => {
+      const qty = Math.max(0.25, Number(supp.quantity) || 1);
+      const n = supp.nutrients || {};
+      const specs = [
+        ['vitaminD', 'Vit D', 'mcg'],
+        ['vitaminB12', 'B12', 'mcg'],
+        ['vitaminC', 'Vit C', 'mg'],
+        ['iron', 'Iron', 'mg'],
+        ['calcium', 'Ca', 'mg'],
+        ['potassium', 'K', 'mg'],
+        ['calories', 'kcal', '']
+      ];
+      const parts = [];
+      for (const [k, lbl, unit] of specs) {
+        const val = roundTo((Number(n[k]) || 0) * qty, 1);
+        if (val > 0) parts.push(`${lbl} ${val}${unit}`);
+      }
+      return parts.join(' • ') || '0 kcal';
+    };
+
+    const persistSupps = async (nextList) => {
+      await this.updateProfile({ dailySupplements: nextList });
+      this.views[this.activeView]?.render();
+      renderModalContent();
+    };
+
+    const renderModalContent = () => {
+      const list = [...(this.state.profile?.dailySupplements || [])];
+      this.openModal(`
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Daily Vitamins &amp; Supplements</h3>
+            <p class="card-subtitle">Enabled items are automatically added to every logged day's totals &amp; deficiency checks.</p>
+          </div>
+          <button type="button" class="btn btn-xs btn-ghost" data-close-modal>Close</button>
+        </div>
+
+        <div class="section-label">Your Daily Stack (${list.length})</div>
+        ${list.length === 0 ? `
+          <div class="card-muted small muted">
+            No daily supplements added yet. Tap a preset below (for example, tap <strong>Daily Multivitamin</strong> twice for 2/day) or enter your exact bottle label.
+          </div>
+        ` : `
+          <div class="meal-list">
+            ${list.map((s, idx) => `
+              <div class="quick-food-row" style="align-items: flex-start;">
+                <input type="checkbox" class="switch-input" style="margin-top: 4px;" data-supp-toggle="${idx}" ${s.enabled !== false ? 'checked' : ''} aria-label="Enable ${escapeHtml(s.name)}">
+                <div class="quick-food-info">
+                  <div><span aria-hidden="true">${escapeHtml(s.icon || '💊')}</span> <strong>${escapeHtml(s.name)}</strong> <span class="small muted">(${escapeHtml(s.portionDescription || '1 tablet')})</span></div>
+                  <div class="small muted num">${escapeHtml(formatSuppSummary(s))}</div>
+                </div>
+                <div class="qty-stepper">
+                  <button type="button" class="qty-btn" data-supp-dec="${idx}" aria-label="Decrease daily dose">−</button>
+                  <span class="small num" style="min-width: 30px; text-align: center; font-weight: 700;">${roundTo(s.quantity || 1, 2)}×</span>
+                  <button type="button" class="qty-btn" data-supp-inc="${idx}" aria-label="Increase daily dose">+</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-supp-del="${idx}" aria-label="Remove supplement">×</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+
+        <div class="section-label" style="margin-top: 6px;">Quick-Add Common Supplements</div>
+        <div class="quick-food-list" style="max-height: 210px;">
+          ${SUPPLEMENT_PRESETS.map((preset) => `
+            <div class="quick-food-row">
+              <span class="quick-food-icon" aria-hidden="true">${escapeHtml(preset.icon || '💊')}</span>
+              <div class="quick-food-info">
+                <div><strong>${escapeHtml(preset.name)}</strong></div>
+                <div class="small muted">${escapeHtml(preset.portionDescription)} • ${escapeHtml(formatSuppSummary({ ...preset, quantity: 1 }))}</div>
+              </div>
+              <button type="button" class="btn btn-xs btn-secondary" data-supp-preset="${escapeHtml(preset.id)}">+ Add</button>
+            </div>
+          `).join('')}
+        </div>
+
+        <details id="supp-custom-details" ${customFormOpen ? 'open' : ''}>
+          <summary>+ Add Custom Supplement (from bottle label)</summary>
+          <div class="card-muted form-grid" style="margin-top: 8px;">
+            <div class="field">
+              <label class="field-label" for="cs-name">Supplement Name</label>
+              <input id="cs-name" type="text" class="input input-sm" placeholder="e.g., My Multivitamin">
+            </div>
+            <div class="form-grid form-grid-2">
+              <div class="field">
+                <label class="field-label" for="cs-dose">Serving Unit</label>
+                <input id="cs-dose" type="text" class="input input-sm" value="1 tablet">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-qty">Quantity Taken / Day</label>
+                <input id="cs-qty" type="number" min="0.5" step="0.5" class="input input-sm num" value="2">
+              </div>
+            </div>
+            <div class="small muted">Enter amounts <strong>per 1 tablet/capsule</strong> from your bottle label:</div>
+            <div class="review-item-nutrients">
+              <div class="field">
+                <label class="field-label" for="cs-vitD">Vitamin D (mcg — 1000 IU = 25 mcg)</label>
+                <input id="cs-vitD" type="number" min="0" step="0.1" class="input input-sm num" value="20">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-vitB12">Vitamin B12 (mcg)</label>
+                <input id="cs-vitB12" type="number" min="0" step="0.1" class="input input-sm num" value="6">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-vitC">Vitamin C (mg)</label>
+                <input id="cs-vitC" type="number" min="0" step="1" class="input input-sm num" value="90">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-iron">Iron (mg)</label>
+                <input id="cs-iron" type="number" min="0" step="0.1" class="input input-sm num" value="9">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-calcium">Calcium (mg)</label>
+                <input id="cs-calcium" type="number" min="0" step="1" class="input input-sm num" value="150">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-potassium">Potassium (mg)</label>
+                <input id="cs-potassium" type="number" min="0" step="1" class="input input-sm num" value="80">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-calories">Calories (kcal)</label>
+                <input id="cs-calories" type="number" min="0" step="1" class="input input-sm num" value="0">
+              </div>
+              <div class="field">
+                <label class="field-label" for="cs-fat">Fat (g)</label>
+                <input id="cs-fat" type="number" min="0" step="0.1" class="input input-sm num" value="0">
+              </div>
+            </div>
+            <button type="button" id="btn-add-custom-supp" class="btn btn-sm btn-primary">Add to Daily Stack</button>
+          </div>
+        </details>
+      `);
+
+      document.querySelectorAll('[data-supp-toggle]').forEach((chk) => {
+        chk.addEventListener('change', async () => {
+          const idx = Number(chk.getAttribute('data-supp-toggle'));
+          const next = [...(this.state.profile?.dailySupplements || [])];
+          if (!next[idx]) return;
+          next[idx] = { ...next[idx], enabled: chk.checked };
+          await persistSupps(next);
+        });
+      });
+
+      document.querySelectorAll('[data-supp-dec]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.getAttribute('data-supp-dec'));
+          const next = [...(this.state.profile?.dailySupplements || [])];
+          if (!next[idx]) return;
+          const curQty = Number(next[idx].quantity) || 1;
+          if (curQty <= 1) return;
+          next[idx] = { ...next[idx], quantity: Math.max(1, roundTo(curQty - 1, 2)) };
+          await persistSupps(next);
+        });
+      });
+
+      document.querySelectorAll('[data-supp-inc]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.getAttribute('data-supp-inc'));
+          const next = [...(this.state.profile?.dailySupplements || [])];
+          if (!next[idx]) return;
+          const curQty = Number(next[idx].quantity) || 1;
+          next[idx] = { ...next[idx], quantity: roundTo(curQty + 1, 2) };
+          await persistSupps(next);
+        });
+      });
+
+      document.querySelectorAll('[data-supp-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const idx = Number(btn.getAttribute('data-supp-del'));
+          const next = [...(this.state.profile?.dailySupplements || [])];
+          next.splice(idx, 1);
+          await persistSupps(next);
+        });
+      });
+
+      document.querySelectorAll('[data-supp-preset]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.getAttribute('data-supp-preset');
+          const preset = SUPPLEMENT_PRESETS.find((p) => p.id === id);
+          if (!preset) return;
+          const next = [...(this.state.profile?.dailySupplements || [])];
+          const existingIdx = next.findIndex(
+            (s) => s.presetId === preset.id || s.name.toLowerCase() === preset.name.toLowerCase()
+          );
+          if (existingIdx >= 0) {
+            const curQty = Number(next[existingIdx].quantity) || 1;
+            next[existingIdx] = { ...next[existingIdx], quantity: roundTo(curQty + 1, 2), enabled: true };
+          } else {
+            next.push({
+              id: generateId('supp'),
+              presetId: preset.id,
+              name: preset.name,
+              icon: preset.icon || '💊',
+              portionDescription: preset.portionDescription,
+              quantity: 1,
+              enabled: true,
+              nutrients: normalizeNutrients(preset.nutrients)
+            });
+          }
+          await persistSupps(next);
+        });
+      });
+
+      const detailsEl = document.getElementById('supp-custom-details');
+      detailsEl?.addEventListener('toggle', () => {
+        customFormOpen = detailsEl.open;
+      });
+
+      document.getElementById('btn-add-custom-supp')?.addEventListener('click', async () => {
+        const name = document.getElementById('cs-name')?.value.trim();
+        if (!name) {
+          this.showToast('Enter a supplement name first.', 'warning');
+          return;
+        }
+        const qty = Math.max(0.5, Number(document.getElementById('cs-qty')?.value) || 1);
+        const dose = document.getElementById('cs-dose')?.value.trim() || '1 tablet';
+        const valOf = (elId) => {
+          const v = Number(document.getElementById(elId)?.value);
+          return Number.isFinite(v) && v >= 0 ? v : 0;
+        };
+        const nutrients = normalizeNutrients({
+          vitaminD: valOf('cs-vitD'),
+          vitaminB12: valOf('cs-vitB12'),
+          vitaminC: valOf('cs-vitC'),
+          iron: valOf('cs-iron'),
+          calcium: valOf('cs-calcium'),
+          potassium: valOf('cs-potassium'),
+          calories: valOf('cs-calories'),
+          fat: valOf('cs-fat')
+        });
+        const next = [...(this.state.profile?.dailySupplements || [])];
+        next.push({
+          id: generateId('supp'),
+          name,
+          icon: '💊',
+          portionDescription: dose,
+          quantity: qty,
+          enabled: true,
+          nutrients
+        });
+        customFormOpen = false;
+        await persistSupps(next);
+      });
+    };
+
+    renderModalContent();
   }
 
   openModal(html) {

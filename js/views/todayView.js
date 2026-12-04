@@ -1,6 +1,6 @@
 import { MEAL_TYPES, NUTRIENTS } from '../constants.js';
 import { resolveFoodIcon, resolveMealIcons } from '../foods.js';
-import { computeMealTotals, getEffectiveTargets } from '../nutrition.js';
+import { computeDailySupplementTotals, computeMealTotals, getEffectiveTargets } from '../nutrition.js';
 import {
   addDays,
   escapeHtml,
@@ -54,7 +54,12 @@ export class TodayView {
       totals: computeMealTotals(m)
     }));
 
-    const totals = sumNutrientList(mealTotalsList.map((x) => x.totals));
+    const activeSupps = (state.profile?.dailySupplements || []).filter((s) => s && s.enabled !== false);
+    const includeSupps = activeSupps.length > 0 && (dayMeals.length > 0 || this.selectedDate === toLocalDateKey());
+    const totals = sumNutrientList([
+      ...mealTotalsList.map((x) => x.totals),
+      ...(includeSupps ? [computeDailySupplementTotals(state.profile)] : [])
+    ]);
     const remainingKcal = Math.round(targets.calories - totals.calories);
     const calPct = targets.calories > 0 ? Math.round((totals.calories / targets.calories) * 100) : 0;
 
@@ -189,9 +194,20 @@ export class TodayView {
           </div>
         </div>
 
+        ${activeSupps.length > 0 ? `
+          <div class="card-muted date-bar small">
+            <span>
+              <strong>💊 Daily Supplements (${includeSupps ? 'included' : 'applied when meals logged'}):</strong>
+              ${escapeHtml(activeSupps.map((s) => `${s.quantity || 1}× ${s.name}`).join(', '))}
+            </span>
+            <button type="button" id="btn-today-manage-supps" class="btn btn-xs btn-secondary">Manage</button>
+          </div>
+        ` : ''}
+
         <div class="btn-row">
           <button type="button" id="btn-today-log-meal" class="btn btn-primary" style="flex:1;">+ Log Meal</button>
           <button type="button" id="btn-today-weigh-in" class="btn btn-secondary">⚖️ Log Weigh-In</button>
+          <button type="button" id="btn-today-supplements" class="btn btn-secondary">💊 Supplements</button>
         </div>
       </div>
 
@@ -325,6 +341,8 @@ export class TodayView {
     this.container.querySelector('#btn-today-log-meal')?.addEventListener('click', () => this.ctx.navigate('log'));
     this.container.querySelector('#btn-empty-log')?.addEventListener('click', () => this.ctx.navigate('log'));
     this.container.querySelector('#btn-today-weigh-in')?.addEventListener('click', () => this.ctx.openWeighInModal());
+    this.container.querySelector('#btn-today-supplements')?.addEventListener('click', () => this.ctx.openSupplementsModal());
+    this.container.querySelector('#btn-today-manage-supps')?.addEventListener('click', () => this.ctx.openSupplementsModal());
 
     this.container.querySelectorAll('[data-toggle-meal]').forEach((btn) => {
       btn.addEventListener('click', () => {

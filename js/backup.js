@@ -293,6 +293,7 @@ function isProfileDifferentFromDefault(profile = {}) {
   for (const k of keys) {
     if (profile[k] !== DEFAULT_PROFILE[k]) return true;
   }
+  if (Array.isArray(profile.dailySupplements) && profile.dailySupplements.length > 0) return true;
   return Object.keys(profile.targetOverrides || {}).length > 0;
 }
 

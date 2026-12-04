@@ -158,7 +158,13 @@ export class AlertsView {
         <!-- Sustained Deficiencies -->
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Sustained Deficiencies</h3>
+            <div>
+              <h3 class="card-title">Sustained Deficiencies</h3>
+              ${meta.activeSupplementsCount > 0 ? `<p class="card-subtitle">Includes your ${meta.activeSupplementsCount} active daily supplement(s) in rolling averages.</p>` : ''}
+            </div>
+            <button type="button" id="btn-alerts-supplements" class="btn btn-xs btn-secondary">
+              💊 ${meta.activeSupplementsCount > 0 ? `Daily Supplements (${meta.activeSupplementsCount})` : '+ Add Multivitamin'}
+            </button>
           </div>
           ${deficiencies.length === 0 ? `
             <div class="small muted">All tracked key nutrients (Protein, Fiber, Iron, B12, Calcium, Potassium, Vitamin D) are meeting rolling targets!</div>
@@ -229,6 +235,7 @@ export class AlertsView {
 
     this.container.querySelector('#btn-alerts-log')?.addEventListener('click', () => this.ctx.navigate('log'));
     this.container.querySelector('#btn-alerts-settings')?.addEventListener('click', () => this.ctx.navigate('settings'));
+    this.container.querySelector('#btn-alerts-supplements')?.addEventListener('click', () => this.ctx.openSupplementsModal());
 
     this.container.querySelector('#btn-alerts-mark-all-read')?.addEventListener('click', async () => {
       await this.ctx.markAllAlertsRead(unreadIds);

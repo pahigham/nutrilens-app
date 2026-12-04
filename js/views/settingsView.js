@@ -213,6 +213,24 @@ export class SettingsView {
         </div>
       </div>
 
+      <!-- Daily Vitamins & Supplements -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Daily Vitamins &amp; Supplements</h2>
+            <p class="card-subtitle">Multivitamins and daily supplements you set here are automatically counted in every logged day and deficiency alert.</p>
+          </div>
+        </div>
+        ${(profile.dailySupplements || []).filter((s) => s && s.enabled !== false).length > 0 ? `
+          <div class="card-muted small" style="margin-bottom: 10px;">
+            <strong>Active stack:</strong> ${escapeHtml(profile.dailySupplements.filter((s) => s && s.enabled !== false).map((s) => `${s.quantity || 1}× ${s.name}`).join(', '))}
+          </div>
+        ` : `
+          <div class="small muted" style="margin-bottom: 10px;">No daily multivitamin or supplement configured yet.</div>
+        `}
+        <button type="button" id="btn-manage-supplements" class="btn btn-secondary">💊 Manage Daily Supplements</button>
+      </div>
+
       <!-- 3. Appearance & Persistent Storage -->
       <div class="card">
         <div class="card-header">
@@ -647,6 +665,10 @@ export class SettingsView {
         targetOverrides
       });
       this.render();
+    });
+
+    this.container.querySelector('#btn-manage-supplements')?.addEventListener('click', () => {
+      this.ctx.openSupplementsModal();
     });
 
     this.container.querySelector('#set-theme')?.addEventListener('change', async (e) => {
