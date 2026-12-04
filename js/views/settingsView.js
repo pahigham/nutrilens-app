@@ -306,7 +306,7 @@ export class SettingsView {
               </div>
             </div>
             <label class="switch-row">
-              <span class="small">Enable automatic two-way sync (syncs on open/focus, every 2m, and 30s after edits)</span>
+              <span class="small">Enable automatic two-way sync (syncs on open/focus, every 2m, and 5s after edits)</span>
               <input id="gh-enabled" type="checkbox" class="switch-input" ${settings.github?.enabled ? 'checked' : ''}>
             </label>
             <div class="btn-row">

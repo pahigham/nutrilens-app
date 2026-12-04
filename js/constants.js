@@ -158,9 +158,9 @@ export const DEFAULT_SETTINGS = {
 
 export const RETENTION_MAX_SNAPSHOTS = 60;
 export const AUTO_SNAPSHOT_DEBOUNCE_MS = 30 * 1000;
-export const CLOUD_SYNC_DEBOUNCE_MS = 30 * 1000;
+export const CLOUD_SYNC_DEBOUNCE_MS = 5 * 1000;
 export const CLOUD_PULL_POLL_MS = 2 * 60 * 1000;
-export const CLOUD_PULL_THROTTLE_MS = 15 * 1000;
+export const CLOUD_PULL_THROTTLE_MS = 4 * 1000;
 export const TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 export const KCAL_PER_KG = 7700;
 export const KCAL_PER_LB = 3500;

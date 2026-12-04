@@ -528,7 +528,7 @@ async function getGitHubFileMeta(config, path) {
   const parsed = parseOwnerRepo(config.ownerRepo);
   if (!parsed) throw new Error('Invalid GitHub repository format. Use owner/repo.');
   const branch = config.branch || 'main';
-  const url = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/contents/${path}?ref=${encodeURIComponent(branch)}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/contents/${path}?ref=${encodeURIComponent(branch)}&_ts=${Date.now()}`;
   const res = await fetch(url, {
     method: 'GET',
     headers: ghHeaders(config.token),
@@ -812,6 +812,8 @@ export class BackupController {
     this.syncInFlight = false;
     this.retriggerSync = false;
     this.lastCheckMs = 0;
+    this.retryTimer = null;
+    this.lastSyncFailed = false;
 
     window.addEventListener('online', () => {
       const state = this.getState();
@@ -823,16 +825,22 @@ export class BackupController {
       }
     });
 
+    window.addEventListener('pageshow', () => {
+      this.pullFromCloudIfDue('pageshow', { force: true });
+    });
+
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        this.pullFromCloudIfDue('focus');
+        this.pullFromCloudIfDue('resume', { force: true });
       } else if (document.visibilityState === 'hidden') {
         this.flushPendingLocalSnapshot();
+        this.flushPendingCloudPush();
       }
     });
 
     window.addEventListener('pagehide', () => {
       this.flushPendingLocalSnapshot();
+      this.flushPendingCloudPush();
     });
 
     window.addEventListener('focus', () => {
@@ -853,6 +861,21 @@ export class BackupController {
     createLocalSnapshot(this.getState(), 'auto-save').catch(() => {});
   }
 
+  flushPendingCloudPush() {
+    if (!this.hasLocalDirty || this.syncInFlight) return;
+    const state = this.getState();
+    if (
+      !state.settings?.github?.enabled ||
+      !state.settings?.github?.ownerRepo ||
+      !state.secrets?.githubToken ||
+      !navigator.onLine
+    ) {
+      return;
+    }
+    clearTimeout(this.cloudSyncTimer);
+    this.syncTwoWay({ reason: 'background-flush', pushIfDirty: true }).catch(() => {});
+  }
+
   async checkDailyRollover() {
     const state = this.getState();
     const todayKey = toLocalDateKey();
@@ -871,13 +894,13 @@ export class BackupController {
     }
   }
 
-  async pullFromCloudIfDue(reason = 'focus') {
+  async pullFromCloudIfDue(reason = 'focus', { force = false } = {}) {
     const state = this.getState();
     if (!state.settings?.github?.enabled || !state.settings?.github?.ownerRepo || !state.secrets?.githubToken) {
       return { ok: false, skipped: true };
     }
     if (!navigator.onLine || this.syncInFlight) return { ok: false, skipped: true };
-    if (Date.now() - this.lastCheckMs < CLOUD_PULL_THROTTLE_MS) {
+    if (!force && !this.lastSyncFailed && Date.now() - this.lastCheckMs < CLOUD_PULL_THROTTLE_MS) {
       return { ok: false, throttled: true };
     }
     return this.syncTwoWay({
@@ -939,7 +962,7 @@ export class BackupController {
     });
   }
 
-  async syncTwoWay({ reason = 'manual', pushIfDirty = true, forcePush = false } = {}) {
+  async syncTwoWay({ reason = 'manual', pushIfDirty = true, forcePush = false, isRetry = false } = {}) {
     const state = this.getState();
     const ownerRepo = state.settings?.github?.ownerRepo;
     const branch = state.settings?.github?.branch || 'main';
@@ -960,6 +983,7 @@ export class BackupController {
       return { ok: false, busy: true };
     }
 
+    clearTimeout(this.retryTimer);
     this.syncInFlight = true;
     this.lastCheckMs = Date.now();
     await this.updateSyncState({ status: 'syncing', lastError: null });
@@ -976,9 +1000,12 @@ export class BackupController {
         remoteMeta?.sha &&
         remoteMeta.sha === state.syncState?.lastRemoteSha
       ) {
+        const now = Date.now();
+        this.lastSyncFailed = false;
         await this.updateSyncState({
           status: 'synced',
-          lastPulledAt: Date.now(),
+          lastSyncedAt: now,
+          lastPulledAt: now,
           lastError: null
         });
         return { ok: true, upToDate: true, pulled: false, pushed: false };
@@ -1039,10 +1066,11 @@ export class BackupController {
       }
 
       this.hasLocalDirty = false;
+      this.lastSyncFailed = false;
       const now = Date.now();
       await this.updateSyncState({
         status: 'synced',
-        lastSyncedAt: shouldPush ? now : (state.syncState?.lastSyncedAt || now),
+        lastSyncedAt: now,
         lastPulledAt: now,
         lastRemoteSha: finalSha,
         lastRolledDateKey: rolledDate,
@@ -1062,12 +1090,19 @@ export class BackupController {
 
       return { ok: true, pulled: pulledAny, pushed: shouldPush, stats };
     } catch (err) {
+      this.lastSyncFailed = true;
       const isOffline = !navigator.onLine || /network|failed to fetch/i.test(err.message || '');
       await this.updateSyncState({
         status: isOffline ? 'queued' : 'error',
         pendingReason: isOffline ? reason : (state.syncState?.pendingReason || null),
         lastError: err.message || 'Sync failed'
       });
+      if (!isRetry && navigator.onLine && ['startup', 'resume', 'pageshow', 'focus'].includes(reason)) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(() => {
+          this.syncTwoWay({ reason, pushIfDirty, forcePush, isRetry: true });
+        }, 2500);
+      }
       return { ok: false, error: err.message };
     } finally {
       this.syncInFlight = false;

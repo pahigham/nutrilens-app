@@ -120,7 +120,10 @@ class NutriLensApp {
       this.state.secrets?.githubToken &&
       navigator.onLine
     ) {
-      await this.backupController.syncTwoWay({ reason: 'startup', pushIfDirty: false });
+      await this.backupController.syncTwoWay({
+        reason: 'startup',
+        pushIfDirty: Boolean(this.state.syncState?.pendingReason)
+      });
     }
     this.checkEvictionRecovery();
     await this.backupController.checkDailyRollover();
@@ -146,6 +149,7 @@ class NutriLensApp {
     if (stats.pulledWeighIns) parts.push(`${stats.pulledWeighIns} weigh-in(s)`);
     if (stats.pulledCustomFoods) parts.push(`${stats.pulledCustomFoods} saved food(s)`);
     if (stats.profilePulled) parts.push('profile');
+    if (stats.alertStatePulled && parts.length === 0) parts.push('alerts');
     if (parts.length > 0) {
       this.showToast(`Synced from GitHub: ${parts.join(', ')}`, 'success');
     }
@@ -198,7 +202,19 @@ class NutriLensApp {
     });
 
     document.getElementById('sync-status-pill')?.addEventListener('click', () => {
-      this.navigate('settings');
+      const ghReady = Boolean(
+        this.state?.settings?.github?.enabled &&
+        this.state?.settings?.github?.ownerRepo &&
+        this.state?.secrets?.githubToken
+      );
+      if (ghReady) {
+        this.backupController.syncTwoWay({
+          reason: 'pill-tap',
+          pushIfDirty: Boolean(this.backupController.hasLocalDirty || this.state.syncState?.pendingReason)
+        });
+      } else {
+        this.navigate('settings');
+      }
     });
 
     document.getElementById('modal-root')?.addEventListener('click', (e) => {
