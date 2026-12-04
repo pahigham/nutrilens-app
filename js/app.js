@@ -268,10 +268,11 @@ class NutriLensApp {
 
   ensureAlertState() {
     if (!this.state.alertState) {
-      this.state.alertState = { read: {}, dismissed: {} };
+      this.state.alertState = { read: {}, dismissed: {}, restored: {} };
     } else {
       this.state.alertState.read = this.state.alertState.read || {};
       this.state.alertState.dismissed = this.state.alertState.dismissed || {};
+      this.state.alertState.restored = this.state.alertState.restored || {};
     }
     return this.state.alertState;
   }
@@ -288,6 +289,12 @@ class NutriLensApp {
     for (const id of Object.keys(alertState.dismissed)) {
       if (!activeIdSet.has(id)) {
         delete alertState.dismissed[id];
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(alertState.restored)) {
+      if (!activeIdSet.has(id)) {
+        delete alertState.restored[id];
         changed = true;
       }
     }
@@ -323,7 +330,7 @@ class NutriLensApp {
     const alertState = this.ensureAlertState();
     alertState.read[id] = Date.now();
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   async markAllAlertsRead(ids = []) {
@@ -333,8 +340,8 @@ class NutriLensApp {
       alertState.read[id] = now;
     }
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
     this.showToast('All alerts marked as read.', 'success');
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   async dismissAlert(id) {
@@ -343,9 +350,10 @@ class NutriLensApp {
     const now = Date.now();
     alertState.dismissed[id] = now;
     alertState.read[id] = now;
+    delete alertState.restored[id];
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
     this.showToast('Alert dismissed.');
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   async dismissAllAlerts(ids = []) {
@@ -354,27 +362,33 @@ class NutriLensApp {
     for (const id of ids) {
       alertState.dismissed[id] = now;
       alertState.read[id] = now;
+      delete alertState.restored[id];
     }
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
     this.showToast('All active alerts dismissed.');
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   async restoreAlert(id) {
     if (!id) return;
     const alertState = this.ensureAlertState();
     delete alertState.dismissed[id];
+    alertState.restored[id] = Date.now();
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
     this.showToast('Alert restored.');
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   async restoreAllAlerts() {
     const alertState = this.ensureAlertState();
+    const now = Date.now();
+    for (const id of Object.keys(alertState.dismissed)) {
+      alertState.restored[id] = now;
+    }
     alertState.dismissed = {};
     await setMeta('alertState', alertState);
-    this.updateAlertBadge();
     this.showToast('Dismissed alerts restored.', 'success');
+    this.refreshMirrorAndNotify('alert-update');
   }
 
   refreshMirrorAndNotify(reason) {
@@ -524,6 +538,7 @@ class NutriLensApp {
     this.state.meals = restored.meals;
     this.state.weighIns = restored.weighIns;
     this.state.customFoods = restored.customFoods || [];
+    this.state.alertState = restored.alertState || { read: {}, dismissed: {}, restored: {} };
     this.state.profile = restored.profile;
     this.state.settings = restored.settings;
     this.state.secrets = restored.secrets;
@@ -545,7 +560,7 @@ class NutriLensApp {
     const now = Date.now();
     demo.meals = demo.meals.map((m) => ({ ...m, updatedAt: m.updatedAt || now }));
     demo.weighIns = demo.weighIns.map((w) => ({ ...w, updatedAt: w.updatedAt || now }));
-    this.state.alertState = { read: {}, dismissed: {} };
+    this.state.alertState = { read: {}, dismissed: {}, restored: {} };
     await Promise.all([
       replaceAllMeals(demo.meals),
       replaceAllWeighIns(demo.weighIns),
@@ -563,7 +578,7 @@ class NutriLensApp {
     this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {} };
     for (const m of this.state.meals) this.state.deletedIds.meals[m.id] = now;
     for (const w of this.state.weighIns) this.state.deletedIds.weighIns[w.id] = now;
-    this.state.alertState = { read: {}, dismissed: {} };
+    this.state.alertState = { read: {}, dismissed: {}, restored: {} };
     await Promise.all([
       replaceAllMeals([]),
       replaceAllWeighIns([]),

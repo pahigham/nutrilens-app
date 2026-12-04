@@ -254,7 +254,8 @@ export async function loadInitialAppState() {
 
   const normalizedAlertState = {
     read: { ...(alertState?.read || {}) },
-    dismissed: { ...(alertState?.dismissed || {}) }
+    dismissed: { ...(alertState?.dismissed || {}) },
+    restored: { ...(alertState?.restored || {}) }
   };
 
   const normalizedCustomFoods = Array.isArray(customFoods) ? customFoods : [];

@@ -44,6 +44,66 @@ export function pruneDeletedIds(deletedIds = {}, now = Date.now()) {
   };
 }
 
+export function normalizeAlertState(alertState = {}) {
+  const cleanMap = (bucket = {}) => {
+    const out = {};
+    for (const [id, ts] of Object.entries(bucket || {})) {
+      const n = Number(ts);
+      if (Number.isFinite(n) && n > 0) out[id] = n;
+    }
+    return out;
+  };
+  return {
+    read: cleanMap(alertState?.read),
+    dismissed: cleanMap(alertState?.dismissed),
+    restored: cleanMap(alertState?.restored)
+  };
+}
+
+function canonicalAlertJson(norm) {
+  const sortBucket = (obj) =>
+    Object.fromEntries(Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify({
+    read: sortBucket(norm.read),
+    dismissed: sortBucket(norm.dismissed),
+    restored: sortBucket(norm.restored)
+  });
+}
+
+function mergeAlertStates(localRaw = {}, remoteRaw = {}) {
+  const local = normalizeAlertState(localRaw);
+  const remote = normalizeAlertState(remoteRaw);
+  const merged = { read: {}, dismissed: {}, restored: {} };
+
+  const readIds = new Set([...Object.keys(local.read), ...Object.keys(remote.read)]);
+  for (const id of readIds) {
+    merged.read[id] = Math.max(local.read[id] || 0, remote.read[id] || 0);
+  }
+
+  const actionIds = new Set([
+    ...Object.keys(local.dismissed),
+    ...Object.keys(remote.dismissed),
+    ...Object.keys(local.restored),
+    ...Object.keys(remote.restored)
+  ]);
+  for (const id of actionIds) {
+    const dTs = Math.max(local.dismissed[id] || 0, remote.dismissed[id] || 0);
+    const rTs = Math.max(local.restored[id] || 0, remote.restored[id] || 0);
+    if (dTs > rTs && dTs > 0) {
+      merged.dismissed[id] = dTs;
+    } else if (rTs > 0) {
+      merged.restored[id] = rTs;
+    }
+  }
+
+  const mergedJson = canonicalAlertJson(merged);
+  return {
+    merged,
+    localChanged: canonicalAlertJson(local) !== mergedJson,
+    remoteNeedsPush: canonicalAlertJson(remote) !== mergedJson
+  };
+}
+
 export function buildBackupPayload(state, { includeSecrets = false } = {}) {
   const meals = [...(state.meals || [])].sort((a, b) => a.timestamp - b.timestamp);
   const weighIns = [...(state.weighIns || [])].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
@@ -57,6 +117,7 @@ export function buildBackupPayload(state, { includeSecrets = false } = {}) {
     meals,
     weighIns,
     customFoods: [...(state.customFoods || [])],
+    alertState: normalizeAlertState(state.alertState),
     deletedIds: pruneDeletedIds(state.deletedIds)
   };
 
@@ -235,6 +296,9 @@ export async function restoreFromPayload(rawPayload, currentState) {
   const restoredMeals = data.meals || [];
   const restoredWeighIns = data.weighIns || [];
   const restoredCustomFoods = Array.isArray(data.customFoods) ? data.customFoods : (currentState.customFoods || []);
+  const restoredAlertState = data.alertState
+    ? normalizeAlertState(data.alertState)
+    : normalizeAlertState(currentState.alertState);
   const restoredProfile = { ...currentState.profile, ...(data.profile || {}) };
   const restoredDeletedIds = pruneDeletedIds(data.deletedIds || { meals: {}, weighIns: {}, customFoods: {} });
   const restoredSettings = {
@@ -254,6 +318,7 @@ export async function restoreFromPayload(rawPayload, currentState) {
     replaceAllMeals(restoredMeals),
     replaceAllWeighIns(restoredWeighIns),
     setMeta('customFoods', restoredCustomFoods),
+    setMeta('alertState', restoredAlertState),
     setMeta('profile', restoredProfile),
     setMeta('settings', restoredSettings),
     setMeta('deletedIds', restoredDeletedIds)
@@ -278,6 +343,7 @@ export async function restoreFromPayload(rawPayload, currentState) {
     meals: restoredMeals,
     weighIns: restoredWeighIns,
     customFoods: restoredCustomFoods,
+    alertState: restoredAlertState,
     profile: restoredProfile,
     settings: restoredSettings,
     secrets: restoredSecrets,
@@ -396,6 +462,7 @@ export function mergeAppStates(localState, remotePayloadRaw) {
 
   const deletedChangedLocally = JSON.stringify(localDeleted) !== JSON.stringify(mergedDeletedIds);
   const deletedNeedsPush = JSON.stringify(remoteDeleted) !== JSON.stringify(mergedDeletedIds);
+  const alertMerge = mergeAlertStates(localState.alertState, remoteData.alertState);
 
   const localChanged =
     mealMerge.pulled > 0 ||
@@ -405,14 +472,16 @@ export function mergeAppStates(localState, remotePayloadRaw) {
     customFoodsMerge.pulled > 0 ||
     customFoodsMerge.removed > 0 ||
     profilePulled ||
-    deletedChangedLocally;
+    deletedChangedLocally ||
+    alertMerge.localChanged;
 
   const remoteNeedsPush =
     mealMerge.pushed > 0 ||
     weighMerge.pushed > 0 ||
     customFoodsMerge.pushed > 0 ||
     profileNeedsPush ||
-    deletedNeedsPush;
+    deletedNeedsPush ||
+    alertMerge.remoteNeedsPush;
 
   return {
     merged: {
@@ -420,7 +489,8 @@ export function mergeAppStates(localState, remotePayloadRaw) {
       weighIns: weighMerge.merged,
       customFoods: customFoodsMerge.merged,
       profile: mergedProfile,
-      deletedIds: mergedDeletedIds
+      deletedIds: mergedDeletedIds,
+      alertState: alertMerge.merged
     },
     localChanged,
     remoteNeedsPush,
@@ -431,6 +501,7 @@ export function mergeAppStates(localState, remotePayloadRaw) {
       removedWeighIns: weighMerge.removed,
       pulledCustomFoods: customFoodsMerge.pulled,
       removedCustomFoods: customFoodsMerge.removed,
+      alertStatePulled: alertMerge.localChanged,
       profilePulled
     }
   };
@@ -936,12 +1007,14 @@ export class BackupController {
             replaceAllMeals(mergeRes.merged.meals),
             replaceAllWeighIns(mergeRes.merged.weighIns),
             setMeta('customFoods', mergeRes.merged.customFoods),
+            setMeta('alertState', mergeRes.merged.alertState),
             setMeta('profile', mergeRes.merged.profile),
             setMeta('deletedIds', mergeRes.merged.deletedIds)
           ]);
           state.meals = mergeRes.merged.meals;
           state.weighIns = mergeRes.merged.weighIns;
           state.customFoods = mergeRes.merged.customFoods;
+          state.alertState = mergeRes.merged.alertState;
           state.profile = mergeRes.merged.profile;
           state.deletedIds = mergeRes.merged.deletedIds;
           writeMirror(state);
@@ -984,6 +1057,7 @@ export class BackupController {
         stats.removedWeighIns > 0 ||
         stats.pulledCustomFoods > 0 ||
         stats.removedCustomFoods > 0 ||
+        stats.alertStatePulled ||
         stats.profilePulled;
 
       return { ok: true, pulled: pulledAny, pushed: shouldPush, stats };
