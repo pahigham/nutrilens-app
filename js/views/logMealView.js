@@ -1,7 +1,10 @@
 import { MEAL_TYPES, NUTRIENTS } from '../constants.js';
 import {
+  CUSTOM_FOOD_ICON_CHOICES,
   FOOD_CATEGORIES,
   getAllAvailableFoods,
+  getCategoryDefaultIcon,
+  resolveFoodIcon,
   scaleFoodToMealItem,
   searchFoods
 } from '../foods.js';
@@ -67,6 +70,7 @@ export class LogMealView {
     this.reviewDraft = {
       mealName: meal.mealName || 'Meal',
       mealType: meal.mealType || 'snack',
+      icon: meal.icon || '',
       timestamp: meal.timestamp || Date.now(),
       portionPercent: meal.portionPercent ?? 100,
       confidence: meal.confidence || 'medium',
@@ -76,6 +80,7 @@ export class LogMealView {
       items: (meal.items || []).map((it) => ({
         id: it.id || generateId('item'),
         name: it.name || 'Item',
+        icon: it.icon || '',
         portionDescription: it.portionDescription || '1 serving',
         estimatedGrams: Number(it.estimatedGrams) || 0,
         nutrients: normalizeNutrients(it.nutrients)
@@ -255,6 +260,7 @@ export class LogMealView {
       dateKey: toLocalDateKey(ts),
       mealType: this.reviewDraft.mealType || 'snack',
       mealName: (this.reviewDraft.mealName || 'Logged Meal').trim(),
+      icon: this.reviewDraft.icon || '',
       portionPercent: Number(this.reviewDraft.portionPercent ?? 100),
       thumbnailDataUrl: thumb,
       transcript: this.transcript.trim(),
@@ -264,6 +270,7 @@ export class LogMealView {
       items: (this.reviewDraft.items || []).map((it) => ({
         id: it.id || generateId('item'),
         name: String(it.name || 'Food').trim(),
+        icon: it.icon || '',
         portionDescription: String(it.portionDescription || '').trim(),
         estimatedGrams: Number(it.estimatedGrams) || 0,
         nutrients: normalizeNutrients(it.nutrients)
@@ -692,7 +699,7 @@ export class LogMealView {
             return `
               <div class="quick-tray-row">
                 <div class="quick-food-info">
-                  <div><strong>${escapeHtml(entry.food.name)}</strong></div>
+                  <div><span class="quick-tray-icon" aria-hidden="true">${escapeHtml(entry.food.icon || getCategoryDefaultIcon(entry.food.category))}</span><strong>${escapeHtml(entry.food.name)}</strong></div>
                   <div class="small muted num">${escapeHtml(scaled.portionDescription)} • ${scaled.nutrients.calories} kcal</div>
                 </div>
                 <div class="qty-stepper">
@@ -799,6 +806,7 @@ export class LogMealView {
 
     listEl.innerHTML = matches.map((food) => `
       <div class="quick-food-row">
+        <span class="quick-food-icon" aria-hidden="true">${escapeHtml(food.icon || getCategoryDefaultIcon(food.category))}</span>
         <div class="quick-food-info">
           <div class="alert-title-group">
             <strong>${escapeHtml(food.name)}</strong>
@@ -935,6 +943,7 @@ export class LogMealView {
       dateKey: toLocalDateKey(now),
       mealType: this.mealTypeHint || suggestMealTypeByHour(),
       mealName: food.name,
+      icon: item.icon,
       portionPercent: 100,
       thumbnailDataUrl: '',
       transcript: '',
@@ -960,6 +969,7 @@ export class LogMealView {
       dateKey: toLocalDateKey(now),
       mealType: this.mealTypeHint || suggestMealTypeByHour(),
       mealName: this.quickMealName.trim() || fallbackName || 'Quick Meal',
+      icon: items[0]?.icon || '',
       portionPercent: 100,
       thumbnailDataUrl: '',
       transcript: '',
@@ -984,6 +994,7 @@ export class LogMealView {
     this.reviewDraft = {
       mealName: this.quickMealName.trim() || fallbackName || 'Quick Meal',
       mealType: this.mealTypeHint || suggestMealTypeByHour(),
+      icon: items[0]?.icon || '',
       timestamp: Date.now(),
       portionPercent: 100,
       confidence: 'high',
@@ -999,6 +1010,8 @@ export class LogMealView {
 
   openCustomFoodModal(prefillName = '') {
     const editableCategories = FOOD_CATEGORIES.filter((c) => c.id !== 'all' && c.id !== 'saved');
+    let selectedIcon = getCategoryDefaultIcon('snacks');
+    let userPickedIcon = false;
     this.ctx.openModal(`
       <div class="card-header">
         <h3 class="card-title">Add Custom Quick Food</h3>
@@ -1008,6 +1021,14 @@ export class LogMealView {
         <div class="field">
           <label class="field-label" for="cf-name">Food Name</label>
           <input id="cf-name" type="text" class="input" placeholder="e.g., Oat Milk Latte" value="${escapeHtml(prefillName)}">
+        </div>
+        <div class="field">
+          <label class="field-label">Icon</label>
+          <div class="icon-picker-row">
+            ${CUSTOM_FOOD_ICON_CHOICES.map((ic) => `
+              <button type="button" class="icon-choice-btn ${ic === selectedIcon ? 'active' : ''}" data-cf-icon="${ic}">${ic}</button>
+            `).join('')}
+          </div>
         </div>
         <div class="form-grid form-grid-3">
           <div class="field">
@@ -1058,6 +1079,26 @@ export class LogMealView {
       </div>
     `);
 
+    const updateIconSelection = (nextIcon) => {
+      selectedIcon = nextIcon;
+      document.querySelectorAll('[data-cf-icon]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-cf-icon') === nextIcon);
+      });
+    };
+
+    document.querySelectorAll('[data-cf-icon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        userPickedIcon = true;
+        updateIconSelection(btn.getAttribute('data-cf-icon'));
+      });
+    });
+
+    document.getElementById('cf-category')?.addEventListener('change', (e) => {
+      if (!userPickedIcon) {
+        updateIconSelection(getCategoryDefaultIcon(e.target.value));
+      }
+    });
+
     document.getElementById('btn-save-custom-food')?.addEventListener('click', async () => {
       const name = document.getElementById('cf-name')?.value.trim();
       if (!name) {
@@ -1069,11 +1110,13 @@ export class LogMealView {
         const val = Number(document.getElementById(`cf-${n.key}`)?.value);
         nutrients[n.key] = Number.isFinite(val) && val >= 0 ? val : 0;
       }
+      const category = document.getElementById('cf-category')?.value || 'snacks';
       const saved = await this.ctx.saveCustomFood({
         name,
+        icon: selectedIcon || getCategoryDefaultIcon(category),
         portionDescription: document.getElementById('cf-portion')?.value.trim() || '1 serving',
         estimatedGrams: Number(document.getElementById('cf-grams')?.value) || 0,
-        category: document.getElementById('cf-category')?.value || 'snacks',
+        category,
         nutrients
       });
       const addToTray = Boolean(document.getElementById('cf-add-tray')?.checked);
@@ -1347,6 +1390,7 @@ export class LogMealView {
         if (!item) return;
         await this.ctx.saveCustomFood({
           name: item.name,
+          icon: item.icon || resolveFoodIcon(item.name, this.ctx.getState().customFoods) || '🍽️',
           category: 'snacks',
           portionDescription: item.portionDescription || '1 serving',
           estimatedGrams: item.estimatedGrams || 0,

@@ -12,6 +12,27 @@ export const FOOD_CATEGORIES = [
   { id: 'drinks', label: 'Drinks' }
 ];
 
+export const CATEGORY_DEFAULT_ICONS = {
+  fruit: '🍎',
+  bread: '🍞',
+  dairy: '🧀',
+  snacks: '🥜',
+  protein: '🍗',
+  spreads: '🧈',
+  drinks: '☕',
+  saved: '⭐',
+  all: '🍽️'
+};
+
+export const CUSTOM_FOOD_ICON_CHOICES = [
+  '🍎', '🍌', '🍊', '🥗', '🍞', '🍘', '🧀', '🥚',
+  '🥣', '🥜', '🍫', '🍗', '🐟', '🧈', '☕', '🍽️'
+];
+
+export function getCategoryDefaultIcon(category) {
+  return CATEGORY_DEFAULT_ICONS[category] || '🍽️';
+}
+
 const n = (values) => normalizeNutrients(values);
 
 export const COMMON_FOODS = [
@@ -19,6 +40,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_banana',
     name: 'Banana',
+    icon: '🍌',
     category: 'fruit',
     portionDescription: '1 medium',
     estimatedGrams: 118,
@@ -28,6 +50,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_apple',
     name: 'Apple',
+    icon: '🍎',
     category: 'fruit',
     portionDescription: '1 medium',
     estimatedGrams: 182,
@@ -37,6 +60,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_orange',
     name: 'Orange',
+    icon: '🍊',
     category: 'fruit',
     portionDescription: '1 medium',
     estimatedGrams: 131,
@@ -46,6 +70,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_clementine',
     name: 'Clementine / Mandarin',
+    icon: '🍊',
     category: 'fruit',
     portionDescription: '1 fruit',
     estimatedGrams: 74,
@@ -55,6 +80,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_pear',
     name: 'Pear',
+    icon: '🍐',
     category: 'fruit',
     portionDescription: '1 medium',
     estimatedGrams: 178,
@@ -64,6 +90,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_blueberries',
     name: 'Blueberries',
+    icon: '🫐',
     category: 'fruit',
     portionDescription: '1 cup',
     estimatedGrams: 148,
@@ -73,6 +100,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_strawberries',
     name: 'Strawberries',
+    icon: '🍓',
     category: 'fruit',
     portionDescription: '1 cup halved',
     estimatedGrams: 166,
@@ -82,6 +110,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_grapes',
     name: 'Grapes',
+    icon: '🍇',
     category: 'fruit',
     portionDescription: '1 cup',
     estimatedGrams: 151,
@@ -91,6 +120,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_avocado',
     name: 'Avocado',
+    icon: '🥑',
     category: 'fruit',
     portionDescription: '½ medium',
     estimatedGrams: 75,
@@ -102,6 +132,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_whole_wheat_toast',
     name: 'Whole Wheat Toast',
+    icon: '🍞',
     category: 'bread',
     portionDescription: '1 slice',
     estimatedGrams: 32,
@@ -111,6 +142,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_white_toast',
     name: 'White Toast',
+    icon: '🍞',
     category: 'bread',
     portionDescription: '1 slice',
     estimatedGrams: 28,
@@ -120,6 +152,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_sourdough_toast',
     name: 'Sourdough Toast',
+    icon: '🥖',
     category: 'bread',
     portionDescription: '1 slice',
     estimatedGrams: 40,
@@ -129,6 +162,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_crackers_saltine',
     name: 'Crackers — Saltine / Water',
+    icon: '🍘',
     category: 'bread',
     portionDescription: '5 crackers',
     estimatedGrams: 15,
@@ -138,6 +172,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_crackers_whole_grain',
     name: 'Whole Grain Crackers',
+    icon: '🍘',
     category: 'bread',
     portionDescription: '6 crackers',
     estimatedGrams: 30,
@@ -147,6 +182,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_english_muffin',
     name: 'English Muffin',
+    icon: '🫓',
     category: 'bread',
     portionDescription: '1 whole',
     estimatedGrams: 57,
@@ -156,6 +192,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_bagel',
     name: 'Bagel (Plain)',
+    icon: '🥯',
     category: 'bread',
     portionDescription: '1 medium',
     estimatedGrams: 98,
@@ -165,6 +202,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_rice_cake',
     name: 'Rice Cake (Plain)',
+    icon: '🍘',
     category: 'bread',
     portionDescription: '1 cake',
     estimatedGrams: 9,
@@ -174,6 +212,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_oatmeal',
     name: 'Oatmeal, cooked',
+    icon: '🥣',
     category: 'bread',
     portionDescription: '1 cup',
     estimatedGrams: 234,
@@ -183,6 +222,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_white_rice',
     name: 'Cooked White Rice',
+    icon: '🍚',
     category: 'bread',
     portionDescription: '1 cup',
     estimatedGrams: 158,
@@ -192,6 +232,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_brown_rice',
     name: 'Cooked Brown Rice',
+    icon: '🍚',
     category: 'bread',
     portionDescription: '1 cup',
     estimatedGrams: 195,
@@ -203,6 +244,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_cheddar_slice',
     name: 'Cheddar Cheese',
+    icon: '🧀',
     category: 'dairy',
     portionDescription: '1 slice',
     estimatedGrams: 28,
@@ -212,6 +254,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_swiss_mozzarella_slice',
     name: 'Swiss / Mozzarella Cheese',
+    icon: '🧀',
     category: 'dairy',
     portionDescription: '1 slice',
     estimatedGrams: 28,
@@ -221,6 +264,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_boiled_egg',
     name: 'Boiled Egg',
+    icon: '🥚',
     category: 'dairy',
     portionDescription: '1 large egg',
     estimatedGrams: 50,
@@ -230,6 +274,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_scrambled_eggs',
     name: 'Scrambled Eggs',
+    icon: '🍳',
     category: 'dairy',
     portionDescription: '2 large eggs',
     estimatedGrams: 122,
@@ -239,6 +284,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_greek_yogurt',
     name: 'Greek Yogurt, Plain 2%',
+    icon: '🥣',
     category: 'dairy',
     portionDescription: '¾ cup',
     estimatedGrams: 170,
@@ -248,6 +294,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_cottage_cheese',
     name: 'Cottage Cheese 2%',
+    icon: '🧀',
     category: 'dairy',
     portionDescription: '½ cup',
     estimatedGrams: 113,
@@ -257,6 +304,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_milk_2pct',
     name: 'Milk 2% (Semi-Skimmed)',
+    icon: '🥛',
     category: 'dairy',
     portionDescription: '1 cup (240 ml)',
     estimatedGrams: 244,
@@ -266,6 +314,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_oat_milk',
     name: 'Oat Milk (Fortified)',
+    icon: '🥛',
     category: 'dairy',
     portionDescription: '1 cup (240 ml)',
     estimatedGrams: 240,
@@ -275,6 +324,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_soy_milk',
     name: 'Soy Milk, Unsweetened Fortified',
+    icon: '🥛',
     category: 'dairy',
     portionDescription: '1 cup (240 ml)',
     estimatedGrams: 240,
@@ -286,6 +336,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_almonds',
     name: 'Almonds',
+    icon: '🥜',
     category: 'snacks',
     portionDescription: '1 oz (~23 nuts)',
     estimatedGrams: 28,
@@ -295,6 +346,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_walnuts',
     name: 'Walnuts',
+    icon: '🥜',
     category: 'snacks',
     portionDescription: '1 oz (~14 halves)',
     estimatedGrams: 28,
@@ -304,6 +356,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_peanuts',
     name: 'Peanuts, dry roasted',
+    icon: '🥜',
     category: 'snacks',
     portionDescription: '1 oz (~28 nuts)',
     estimatedGrams: 28,
@@ -313,6 +366,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_mixed_nuts',
     name: 'Mixed Nuts',
+    icon: '🥜',
     category: 'snacks',
     portionDescription: '1 oz handful',
     estimatedGrams: 28,
@@ -322,6 +376,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_dark_chocolate',
     name: 'Dark Chocolate (70%)',
+    icon: '🍫',
     category: 'snacks',
     portionDescription: '2 squares',
     estimatedGrams: 20,
@@ -331,6 +386,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_popcorn',
     name: 'Popcorn (Air-Popped)',
+    icon: '🍿',
     category: 'snacks',
     portionDescription: '3 cups',
     estimatedGrams: 24,
@@ -340,6 +396,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_protein_bar',
     name: 'Protein Bar',
+    icon: '🍫',
     category: 'snacks',
     portionDescription: '1 bar',
     estimatedGrams: 60,
@@ -349,6 +406,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_granola_bar',
     name: 'Granola / Oat Bar',
+    icon: '🌾',
     category: 'snacks',
     portionDescription: '1 bar',
     estimatedGrams: 35,
@@ -358,6 +416,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_hummus',
     name: 'Hummus',
+    icon: '🫘',
     category: 'snacks',
     portionDescription: '2 tbsp',
     estimatedGrams: 30,
@@ -367,6 +426,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_baby_carrots',
     name: 'Baby Carrots',
+    icon: '🥕',
     category: 'snacks',
     portionDescription: '10 carrots',
     estimatedGrams: 100,
@@ -378,6 +438,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_chicken_breast',
     name: 'Grilled Chicken Breast',
+    icon: '🍗',
     category: 'protein',
     portionDescription: '100g cooked',
     estimatedGrams: 100,
@@ -387,6 +448,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_canned_tuna',
     name: 'Canned Tuna in Water',
+    icon: '🐟',
     category: 'protein',
     portionDescription: '½ can drained',
     estimatedGrams: 75,
@@ -396,6 +458,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_smoked_salmon',
     name: 'Smoked Salmon',
+    icon: '🍣',
     category: 'protein',
     portionDescription: '2 oz (56g)',
     estimatedGrams: 56,
@@ -405,6 +468,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_turkey_slices',
     name: 'Sliced Turkey Breast',
+    icon: '🥩',
     category: 'protein',
     portionDescription: '2 deli slices',
     estimatedGrams: 56,
@@ -414,6 +478,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_tofu_firm',
     name: 'Firm Tofu',
+    icon: '🍱',
     category: 'protein',
     portionDescription: '100g serving',
     estimatedGrams: 100,
@@ -425,6 +490,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_butter',
     name: 'Butter',
+    icon: '🧈',
     category: 'spreads',
     portionDescription: '1 pat / 1 tsp',
     estimatedGrams: 5,
@@ -434,6 +500,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_peanut_butter',
     name: 'Peanut Butter',
+    icon: '🥜',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 16,
@@ -443,6 +510,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_almond_butter',
     name: 'Almond Butter',
+    icon: '🥜',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 16,
@@ -452,6 +520,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_cream_cheese',
     name: 'Cream Cheese',
+    icon: '🧀',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 15,
@@ -461,6 +530,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_jam',
     name: 'Jam / Marmalade',
+    icon: '🍓',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 20,
@@ -470,6 +540,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_honey',
     name: 'Honey',
+    icon: '🍯',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 21,
@@ -479,6 +550,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_olive_oil',
     name: 'Olive Oil',
+    icon: '🫒',
     category: 'spreads',
     portionDescription: '1 tbsp',
     estimatedGrams: 14,
@@ -490,6 +562,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_black_coffee',
     name: 'Black Coffee / Americano',
+    icon: '☕',
     category: 'drinks',
     portionDescription: '1 cup (240 ml)',
     estimatedGrams: 240,
@@ -499,6 +572,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_coffee_splash_milk',
     name: 'Coffee / Tea with Splash of Milk',
+    icon: '☕',
     category: 'drinks',
     portionDescription: '1 cup (2 tbsp milk)',
     estimatedGrams: 250,
@@ -508,6 +582,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_latte_2pct',
     name: 'Latte / Flat White (2% Milk)',
+    icon: '☕',
     category: 'drinks',
     portionDescription: '12 oz cup',
     estimatedGrams: 355,
@@ -517,6 +592,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_latte_oat',
     name: 'Latte (Oat Milk)',
+    icon: '☕',
     category: 'drinks',
     portionDescription: '12 oz cup',
     estimatedGrams: 355,
@@ -526,6 +602,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_orange_juice',
     name: 'Orange Juice (100%)',
+    icon: '🧃',
     category: 'drinks',
     portionDescription: '1 glass (240 ml)',
     estimatedGrams: 248,
@@ -535,6 +612,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_wine',
     name: 'Glass of Wine (Red/White)',
+    icon: '🍷',
     category: 'drinks',
     portionDescription: '5 oz (150 ml)',
     estimatedGrams: 150,
@@ -544,6 +622,7 @@ export const COMMON_FOODS = [
   {
     id: 'food_beer',
     name: 'Regular Beer / Lager',
+    icon: '🍺',
     category: 'drinks',
     portionDescription: '12 oz / 355 ml',
     estimatedGrams: 355,
@@ -564,6 +643,7 @@ export function scaleFoodToMealItem(food, quantity = 1) {
   return {
     id: generateId('item'),
     name: String(food?.name || 'Food').trim(),
+    icon: food?.icon || getCategoryDefaultIcon(food?.category),
     portionDescription,
     estimatedGrams: Math.round((Number(food?.estimatedGrams) || 0) * qty),
     nutrients: normalizeNutrients(scaledRaw)
@@ -574,10 +654,51 @@ export function getAllAvailableFoods(customFoods = []) {
   const saved = (Array.isArray(customFoods) ? customFoods : []).map((f) => ({
     ...f,
     custom: true,
+    icon: f.icon || getCategoryDefaultIcon(f.category),
     aliases: Array.isArray(f.aliases) ? f.aliases : [],
     nutrients: normalizeNutrients(f.nutrients)
   }));
   return [...saved, ...COMMON_FOODS];
+}
+
+export function resolveFoodIcon(name, customFoods = []) {
+  const q = String(name || '').trim().toLowerCase();
+  if (!q) return null;
+  const all = getAllAvailableFoods(customFoods);
+
+  const exact = all.find(
+    (f) => f.name.toLowerCase() === q || (f.aliases || []).some((a) => a.toLowerCase() === q)
+  );
+  if (exact?.icon) return exact.icon;
+
+  const partial = all.find((f) => {
+    const fn = f.name.toLowerCase();
+    return fn.startsWith(q) || q.startsWith(fn) || (f.aliases || []).some((a) => {
+      const al = a.toLowerCase();
+      return al.length >= 3 && (q === al || q.includes(al));
+    });
+  });
+  return partial?.icon || null;
+}
+
+export function resolveMealIcons(meal, customFoods = []) {
+  if (!meal) return [];
+  const icons = [];
+  const seen = new Set();
+  const pushIcon = (ic) => {
+    if (ic && !seen.has(ic) && icons.length < 4) {
+      seen.add(ic);
+      icons.push(ic);
+    }
+  };
+
+  for (const it of meal.items || []) {
+    pushIcon(it.icon || resolveFoodIcon(it.name, customFoods));
+  }
+  if (icons.length === 0) {
+    pushIcon(meal.icon || resolveFoodIcon(meal.mealName, customFoods));
+  }
+  return icons;
 }
 
 export function searchFoods(allFoods = [], query = '', category = 'all') {

@@ -1,4 +1,5 @@
 import { MEAL_TYPES, NUTRIENTS } from '../constants.js';
+import { resolveFoodIcon, resolveMealIcons } from '../foods.js';
 import { computeMealTotals, getEffectiveTargets } from '../nutrition.js';
 import {
   addDays,
@@ -220,7 +221,14 @@ export class TodayView {
                   <div class="meal-card-top">
                     ${meal.thumbnailDataUrl
                       ? `<img src="${meal.thumbnailDataUrl}" alt="${escapeHtml(meal.mealName)}" class="meal-thumb">`
-                      : `<div class="meal-thumb-placeholder">🍽️</div>`
+                      : (() => {
+                          const icons = resolveMealIcons(meal, state.customFoods);
+                          if (icons.length === 0) return `<div class="meal-thumb-placeholder">🍽️</div>`;
+                          if (icons.length === 1) {
+                            return `<div class="meal-thumb-placeholder meal-thumb-emoji" aria-hidden="true">${escapeHtml(icons[0])}</div>`;
+                          }
+                          return `<div class="meal-thumb-placeholder meal-thumb-grid" aria-hidden="true">${icons.slice(0, 4).map((ic) => `<span>${escapeHtml(ic)}</span>`).join('')}</div>`;
+                        })()
                     }
                     <div class="meal-meta">
                       <div class="meal-title-row">
@@ -269,12 +277,15 @@ export class TodayView {
                       <div>
                         <strong>Items:</strong>
                         <div class="bar-list" style="margin-top:6px; gap:6px;">
-                          ${(meal.items || []).map((it) => `
-                            <div class="date-bar small">
-                              <span>${escapeHtml(it.name)} <span class="muted">(${escapeHtml(it.portionDescription || `${it.estimatedGrams}g`)})</span></span>
-                              <span class="num"><strong>${Math.round((it.nutrients?.calories || 0) * ((meal.portionPercent ?? 100) / 100))} kcal</strong></span>
-                            </div>
-                          `).join('')}
+                          ${(meal.items || []).map((it) => {
+                            const itIcon = it.icon || resolveFoodIcon(it.name, state.customFoods);
+                            return `
+                              <div class="date-bar small">
+                                <span>${itIcon ? `${escapeHtml(itIcon)} ` : ''}${escapeHtml(it.name)} <span class="muted">(${escapeHtml(it.portionDescription || `${it.estimatedGrams}g`)})</span></span>
+                                <span class="num"><strong>${Math.round((it.nutrients?.calories || 0) * ((meal.portionPercent ?? 100) / 100))} kcal</strong></span>
+                              </div>
+                            `;
+                          }).join('')}
                         </div>
                       </div>
                     </div>

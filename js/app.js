@@ -425,6 +425,7 @@ class NutriLensApp {
     const item = {
       id: food.id || generateId('food'),
       name: String(food.name || 'Custom Food').trim(),
+      icon: String(food.icon || '').trim(),
       category: food.category || 'snacks',
       portionDescription: String(food.portionDescription || '1 serving').trim(),
       estimatedGrams: Number(food.estimatedGrams) || 0,
