@@ -130,24 +130,6 @@ export class LogMealView {
     if (!skipRender) this.render();
   }
 
-  cancelCapture() {
-    const hadWork = Boolean(
-      this.cameraActive ||
-      this.media.hasActiveStream ||
-      this.frames.length ||
-      this.audio ||
-      this.transcript.trim() ||
-      this.quickTray.length ||
-      this.quickQuery.trim() ||
-      this.reviewDraft
-    );
-    this.onDeactivate();
-    this.resetDraft();
-    if (hadWork) {
-      this.ctx.toast('Cleared meal draft.');
-    }
-  }
-
   cancelReview() {
     this.onDeactivate();
     if (this.editingMealId) {
@@ -341,10 +323,7 @@ export class LogMealView {
             <h2 class="card-title">Capture Meal</h2>
             <p class="card-subtitle">${this.mode === 'quick' ? 'Instant offline logging — no Gemini API call needed' : `Model: <code>${escapeHtml(activeModel)}</code>`}</p>
           </div>
-          <div class="btn-row">
-            <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
-            <button type="button" id="btn-cancel-log" class="btn btn-xs btn-ghost">Cancel</button>
-          </div>
+          <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
         </div>
 
         <div class="segmented" role="tablist" aria-label="Capture Mode">
@@ -444,12 +423,9 @@ export class LogMealView {
                 ${MEAL_TYPES.map((t) => `<option value="${t.id}" ${this.mealTypeHint === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
               </select>
             </div>
-            <div class="btn-row">
-              <button type="button" id="btn-analyze-meal" class="btn btn-primary" style="flex: 1;" ${this.analyzing ? 'disabled' : ''}>
-                ${this.analyzing ? '<span class="spinner"></span> Analyzing with Gemini…' : 'Analyze Meal with Gemini'}
-              </button>
-              <button type="button" id="btn-cancel-log-bottom" class="btn btn-ghost">Cancel</button>
-            </div>
+            <button type="button" id="btn-analyze-meal" class="btn btn-primary" ${this.analyzing ? 'disabled' : ''}>
+              ${this.analyzing ? '<span class="spinner"></span> Analyzing with Gemini…' : 'Analyze Meal with Gemini'}
+            </button>
           </div>
         ` : ''}
       </div>
@@ -475,8 +451,6 @@ export class LogMealView {
   bindCaptureEvents() {
     this.container.querySelector('#btn-goto-settings-key')?.addEventListener('click', () => this.ctx.navigate('settings'));
     this.container.querySelector('#btn-manual-entry')?.addEventListener('click', () => this.startBlankManualMeal());
-    this.container.querySelector('#btn-cancel-log')?.addEventListener('click', () => this.cancelCapture());
-    this.container.querySelector('#btn-cancel-log-bottom')?.addEventListener('click', () => this.cancelCapture());
 
     this.container.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
