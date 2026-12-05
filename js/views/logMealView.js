@@ -130,15 +130,29 @@ export class LogMealView {
     if (!skipRender) this.render();
   }
 
-  cancelAndExit() {
+  cancelCapture() {
+    const hadWork = Boolean(
+      this.cameraActive ||
+      this.media.hasActiveStream ||
+      this.frames.length ||
+      this.audio ||
+      this.transcript.trim() ||
+      this.quickTray.length ||
+      this.quickQuery.trim() ||
+      this.reviewDraft
+    );
     this.onDeactivate();
-    this.resetDraft({ skipRender: true });
-    this.ctx.goBackFromLog();
+    this.resetDraft();
+    if (hadWork) {
+      this.ctx.toast('Cleared meal draft.');
+    }
   }
 
   cancelReview() {
+    this.onDeactivate();
     if (this.editingMealId) {
-      this.cancelAndExit();
+      this.resetDraft({ skipRender: true });
+      this.ctx.navigate('today');
       return;
     }
     this.resetDraft();
@@ -461,8 +475,8 @@ export class LogMealView {
   bindCaptureEvents() {
     this.container.querySelector('#btn-goto-settings-key')?.addEventListener('click', () => this.ctx.navigate('settings'));
     this.container.querySelector('#btn-manual-entry')?.addEventListener('click', () => this.startBlankManualMeal());
-    this.container.querySelector('#btn-cancel-log')?.addEventListener('click', () => this.cancelAndExit());
-    this.container.querySelector('#btn-cancel-log-bottom')?.addEventListener('click', () => this.cancelAndExit());
+    this.container.querySelector('#btn-cancel-log')?.addEventListener('click', () => this.cancelCapture());
+    this.container.querySelector('#btn-cancel-log-bottom')?.addEventListener('click', () => this.cancelCapture());
 
     this.container.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
