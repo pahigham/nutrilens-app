@@ -323,7 +323,10 @@ export class LogMealView {
             <h2 class="card-title">Capture Meal</h2>
             <p class="card-subtitle">${this.mode === 'quick' ? 'Instant offline logging — no Gemini API call needed' : `Model: <code>${escapeHtml(activeModel)}</code>`}</p>
           </div>
-          <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
+          <div class="btn-row">
+            <button type="button" id="btn-back-today" class="btn btn-xs btn-ghost">← Today</button>
+            <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
+          </div>
         </div>
 
         <div class="segmented" role="tablist" aria-label="Capture Mode">
@@ -450,6 +453,11 @@ export class LogMealView {
 
   bindCaptureEvents() {
     this.container.querySelector('#btn-goto-settings-key')?.addEventListener('click', () => this.ctx.navigate('settings'));
+    this.container.querySelector('#btn-back-today')?.addEventListener('click', () => {
+      this.onDeactivate();
+      this.resetDraft({ skipRender: true });
+      this.ctx.navigate('today');
+    });
     this.container.querySelector('#btn-manual-entry')?.addEventListener('click', () => this.startBlankManualMeal());
 
     this.container.querySelectorAll('[data-mode]').forEach((btn) => {

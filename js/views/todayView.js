@@ -338,8 +338,8 @@ export class TodayView {
       this.render();
     });
 
-    this.container.querySelector('#btn-today-log-meal')?.addEventListener('click', () => this.ctx.navigate('log'));
-    this.container.querySelector('#btn-empty-log')?.addEventListener('click', () => this.ctx.navigate('log'));
+    this.container.querySelector('#btn-today-log-meal')?.addEventListener('click', () => this.ctx.openLogMeal());
+    this.container.querySelector('#btn-empty-log')?.addEventListener('click', () => this.ctx.openLogMeal());
     this.container.querySelector('#btn-today-weigh-in')?.addEventListener('click', () => this.ctx.openWeighInModal());
     this.container.querySelector('#btn-today-supplements')?.addEventListener('click', () => this.ctx.openSupplementsModal());
     this.container.querySelector('#btn-today-manage-supps')?.addEventListener('click', () => this.ctx.openSupplementsModal());

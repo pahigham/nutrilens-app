@@ -233,7 +233,7 @@ export class AlertsView {
       ` : ''}
     `;
 
-    this.container.querySelector('#btn-alerts-log')?.addEventListener('click', () => this.ctx.navigate('log'));
+    this.container.querySelector('#btn-alerts-log')?.addEventListener('click', () => this.ctx.openLogMeal());
     this.container.querySelector('#btn-alerts-settings')?.addEventListener('click', () => this.ctx.navigate('settings'));
     this.container.querySelector('#btn-alerts-supplements')?.addEventListener('click', () => this.ctx.openSupplementsModal());
 

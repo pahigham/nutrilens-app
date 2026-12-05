@@ -49,7 +49,6 @@ class NutriLensApp {
   constructor() {
     this.state = null;
     this.activeView = 'today';
-    this.previousView = 'today';
     this.storageInfo = { supported: false, persisted: false, estimate: null };
     this.views = {};
     this.backupController = null;
@@ -73,7 +72,7 @@ class NutriLensApp {
       getState: () => this.state,
       getStorageInfo: () => this.storageInfo,
       navigate: (viewName) => this.navigate(viewName),
-      goBackFromLog: () => this.navigate(this.previousView && this.previousView !== 'log' ? this.previousView : 'today'),
+      openLogMeal: () => this.openLogMeal(),
       toast: (msg, kind = 'info') => this.showToast(msg, kind),
       openModal: (html) => this.openModal(html),
       closeModal: () => this.closeModal(),
@@ -195,10 +194,6 @@ class NutriLensApp {
     document.querySelectorAll('#bottom-nav .nav-item').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.getAttribute('data-view');
-        if (target === 'log' && this.activeView === 'log' && this.views.log?.reviewDraft) {
-          this.views.log.resetDraft();
-          return;
-        }
         this.navigate(target);
       });
     });
@@ -233,11 +228,11 @@ class NutriLensApp {
 
   navigate(viewName) {
     if (!this.views[viewName]) return;
-    if (viewName === 'log' && this.activeView && this.activeView !== 'log') {
-      this.previousView = this.activeView;
-    }
     if (this.activeView === 'log' && viewName !== 'log') {
       this.views.log.onDeactivate();
+      if (this.views.log.editingMealId) {
+        this.views.log.resetDraft({ skipRender: true });
+      }
     }
     this.activeView = viewName;
 
@@ -248,8 +243,9 @@ class NutriLensApp {
       el.classList.toggle('hidden', key !== viewName);
     }
 
+    const navKey = viewName === 'log' ? 'today' : viewName;
     document.querySelectorAll('#bottom-nav .nav-item').forEach((btn) => {
-      const isAct = btn.getAttribute('data-view') === viewName;
+      const isAct = btn.getAttribute('data-view') === navKey;
       btn.classList.toggle('active', isAct);
       if (isAct) btn.setAttribute('aria-current', 'page');
       else btn.removeAttribute('aria-current');
@@ -434,6 +430,13 @@ class NutriLensApp {
 
     this.showToast(`Saved "${stamped.mealName}"`, 'success');
     this.refreshMirrorAndNotify('meal-save');
+  }
+
+  openLogMeal() {
+    if (this.views.log?.editingMealId || this.views.log?.reviewDraft) {
+      this.views.log.resetDraft({ skipRender: true });
+    }
+    this.navigate('log');
   }
 
   editMeal(meal) {
