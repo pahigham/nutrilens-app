@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nutrilens-shell-v9';
+const CACHE_NAME = 'nutrilens-shell-v10';
 const CDN_CACHE_NAME = 'nutrilens-cdn-v1';
 
 const SHELL_ASSETS = [

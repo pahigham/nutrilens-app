@@ -49,6 +49,7 @@ class NutriLensApp {
   constructor() {
     this.state = null;
     this.activeView = 'today';
+    this.previousView = 'today';
     this.storageInfo = { supported: false, persisted: false, estimate: null };
     this.views = {};
     this.backupController = null;
@@ -72,6 +73,7 @@ class NutriLensApp {
       getState: () => this.state,
       getStorageInfo: () => this.storageInfo,
       navigate: (viewName) => this.navigate(viewName),
+      goBackFromLog: () => this.navigate(this.previousView && this.previousView !== 'log' ? this.previousView : 'today'),
       toast: (msg, kind = 'info') => this.showToast(msg, kind),
       openModal: (html) => this.openModal(html),
       closeModal: () => this.closeModal(),
@@ -226,6 +228,9 @@ class NutriLensApp {
 
   navigate(viewName) {
     if (!this.views[viewName]) return;
+    if (viewName === 'log' && this.activeView && this.activeView !== 'log') {
+      this.previousView = this.activeView;
+    }
     if (this.activeView === 'log' && viewName !== 'log') {
       this.views.log.onDeactivate();
     }

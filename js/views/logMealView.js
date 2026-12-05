@@ -113,7 +113,7 @@ export class LogMealView {
     this.render();
   }
 
-  resetDraft() {
+  resetDraft({ skipRender = false } = {}) {
     this.editingMealId = null;
     this.reviewDraft = null;
     this.frames = [];
@@ -123,7 +123,16 @@ export class LogMealView {
     this.correctiveNote = '';
     this.frameProgress = 0;
     this.recSeconds = 0;
-    this.render();
+    this.quickTray = [];
+    this.quickMealName = '';
+    this.quickQuery = '';
+    if (!skipRender) this.render();
+  }
+
+  cancelAndExit() {
+    this.onDeactivate();
+    this.resetDraft({ skipRender: true });
+    this.ctx.goBackFromLog();
   }
 
   getActiveModel() {
@@ -309,7 +318,10 @@ export class LogMealView {
             <h2 class="card-title">Capture Meal</h2>
             <p class="card-subtitle">${this.mode === 'quick' ? 'Instant offline logging — no Gemini API call needed' : `Model: <code>${escapeHtml(activeModel)}</code>`}</p>
           </div>
-          <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
+          <div class="btn-row">
+            <button type="button" id="btn-manual-entry" class="btn btn-xs btn-secondary">+ Manual Entry</button>
+            <button type="button" id="btn-cancel-log" class="btn btn-xs btn-ghost">Cancel</button>
+          </div>
         </div>
 
         <div class="segmented" role="tablist" aria-label="Capture Mode">
@@ -409,9 +421,12 @@ export class LogMealView {
                 ${MEAL_TYPES.map((t) => `<option value="${t.id}" ${this.mealTypeHint === t.id ? 'selected' : ''}>${t.label}</option>`).join('')}
               </select>
             </div>
-            <button type="button" id="btn-analyze-meal" class="btn btn-primary" ${this.analyzing ? 'disabled' : ''}>
-              ${this.analyzing ? '<span class="spinner"></span> Analyzing with Gemini…' : 'Analyze Meal with Gemini'}
-            </button>
+            <div class="btn-row">
+              <button type="button" id="btn-analyze-meal" class="btn btn-primary" style="flex: 1;" ${this.analyzing ? 'disabled' : ''}>
+                ${this.analyzing ? '<span class="spinner"></span> Analyzing with Gemini…' : 'Analyze Meal with Gemini'}
+              </button>
+              <button type="button" id="btn-cancel-log-bottom" class="btn btn-ghost">Cancel</button>
+            </div>
           </div>
         ` : ''}
       </div>
@@ -437,6 +452,8 @@ export class LogMealView {
   bindCaptureEvents() {
     this.container.querySelector('#btn-goto-settings-key')?.addEventListener('click', () => this.ctx.navigate('settings'));
     this.container.querySelector('#btn-manual-entry')?.addEventListener('click', () => this.startBlankManualMeal());
+    this.container.querySelector('#btn-cancel-log')?.addEventListener('click', () => this.cancelAndExit());
+    this.container.querySelector('#btn-cancel-log-bottom')?.addEventListener('click', () => this.cancelAndExit());
 
     this.container.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1143,7 +1160,10 @@ export class LogMealView {
             <h2 class="card-title">${this.editingMealId ? 'Edit Meal' : 'Review & Edit Before Saving'}</h2>
             <p class="card-subtitle">Adjust portion consumed, edit items inline, or re-analyze with a note.</p>
           </div>
-          <span class="badge ${confClass}">${escapeHtml(draft.confidence)} confidence</span>
+          <div class="btn-row">
+            <span class="badge ${confClass}">${escapeHtml(draft.confidence)} confidence</span>
+            <button type="button" id="btn-cancel-review-top" class="btn btn-xs btn-ghost">Cancel</button>
+          </div>
         </div>
 
         <div class="form-grid form-grid-2">
@@ -1295,7 +1315,7 @@ export class LogMealView {
         <button type="button" id="btn-save-meal" class="btn btn-primary" style="flex: 1;">
           ${this.editingMealId ? 'Update Meal' : 'Save Meal'}
         </button>
-        <button type="button" id="btn-discard-review" class="btn btn-ghost">Discard</button>
+        <button type="button" id="btn-discard-review" class="btn btn-ghost">Cancel</button>
       </div>
     `;
 
@@ -1435,6 +1455,7 @@ export class LogMealView {
 
     this.container.querySelector('#btn-reanalyze')?.addEventListener('click', () => this.runReanalysis());
     this.container.querySelector('#btn-save-meal')?.addEventListener('click', () => this.saveReviewedMeal());
-    this.container.querySelector('#btn-discard-review')?.addEventListener('click', () => this.resetDraft());
+    this.container.querySelector('#btn-discard-review')?.addEventListener('click', () => this.cancelAndExit());
+    this.container.querySelector('#btn-cancel-review-top')?.addEventListener('click', () => this.cancelAndExit());
   }
 }
