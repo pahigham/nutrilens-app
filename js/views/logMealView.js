@@ -136,6 +136,14 @@ export class LogMealView {
     this.ctx.goBackFromLog();
   }
 
+  cancelReview() {
+    if (this.editingMealId) {
+      this.cancelAndExit();
+      return;
+    }
+    this.resetDraft();
+  }
+
   getActiveModel() {
     const { settings } = this.ctx.getState();
     if (settings.geminiModel === 'custom' && settings.customGeminiModel) {
@@ -1291,7 +1299,7 @@ export class LogMealView {
           </div>
           <div class="btn-row">
             <span class="badge ${confClass}">${escapeHtml(draft.confidence)} confidence</span>
-            <button type="button" id="btn-cancel-review-top" class="btn btn-xs btn-ghost">Cancel</button>
+            <button type="button" id="btn-cancel-review-top" class="btn btn-xs btn-ghost">${this.editingMealId ? 'Cancel' : '← Log Meal'}</button>
           </div>
         </div>
 
@@ -1584,7 +1592,7 @@ export class LogMealView {
 
     this.container.querySelector('#btn-reanalyze')?.addEventListener('click', () => this.runReanalysis());
     this.container.querySelector('#btn-save-meal')?.addEventListener('click', () => this.saveReviewedMeal());
-    this.container.querySelector('#btn-discard-review')?.addEventListener('click', () => this.cancelAndExit());
-    this.container.querySelector('#btn-cancel-review-top')?.addEventListener('click', () => this.cancelAndExit());
+    this.container.querySelector('#btn-discard-review')?.addEventListener('click', () => this.cancelReview());
+    this.container.querySelector('#btn-cancel-review-top')?.addEventListener('click', () => this.cancelReview());
   }
 }

@@ -194,7 +194,12 @@ class NutriLensApp {
   bindShellEvents() {
     document.querySelectorAll('#bottom-nav .nav-item').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.navigate(btn.getAttribute('data-view'));
+        const target = btn.getAttribute('data-view');
+        if (target === 'log' && this.activeView === 'log' && this.views.log?.reviewDraft) {
+          this.views.log.resetDraft();
+          return;
+        }
+        this.navigate(target);
       });
     });
 
