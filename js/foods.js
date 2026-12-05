@@ -738,6 +738,12 @@ export const SUPPLEMENT_PRESETS = [
 
 COMMON_FOODS.push(...SUPPLEMENT_PRESETS);
 
+const BUILT_IN_FOOD_MAP = new Map(COMMON_FOODS.map((f) => [f.id, f]));
+
+export function isBuiltInFoodId(id) {
+  return BUILT_IN_FOOD_MAP.has(id);
+}
+
 export function scaleFoodToMealItem(food, quantity = 1) {
   const qty = Math.max(0.1, Number(quantity) || 1);
   const raw = food?.nutrients || {};
@@ -758,14 +764,38 @@ export function scaleFoodToMealItem(food, quantity = 1) {
 }
 
 export function getAllAvailableFoods(customFoods = []) {
-  const saved = (Array.isArray(customFoods) ? customFoods : []).map((f) => ({
-    ...f,
-    custom: true,
-    icon: f.icon || getCategoryDefaultIcon(f.category),
-    aliases: Array.isArray(f.aliases) ? f.aliases : [],
-    nutrients: normalizeNutrients(f.nutrients)
-  }));
-  return [...saved, ...COMMON_FOODS];
+  const overrideMap = new Map();
+  const pureCustom = [];
+
+  for (const raw of Array.isArray(customFoods) ? customFoods : []) {
+    if (!raw || !raw.id) continue;
+    const builtIn = BUILT_IN_FOOD_MAP.get(raw.id);
+    if (builtIn) {
+      overrideMap.set(raw.id, {
+        ...builtIn,
+        ...raw,
+        custom: false,
+        isOverride: true,
+        icon: raw.icon || builtIn.icon || getCategoryDefaultIcon(raw.category || builtIn.category),
+        aliases: Array.from(new Set([...(builtIn.aliases || []), ...(Array.isArray(raw.aliases) ? raw.aliases : [])])),
+        nutrients: normalizeNutrients(raw.nutrients)
+      });
+    } else {
+      pureCustom.push({
+        ...raw,
+        custom: true,
+        isOverride: false,
+        icon: raw.icon || getCategoryDefaultIcon(raw.category),
+        aliases: Array.isArray(raw.aliases) ? raw.aliases : [],
+        nutrients: normalizeNutrients(raw.nutrients)
+      });
+    }
+  }
+
+  return [
+    ...pureCustom,
+    ...COMMON_FOODS.map((f) => overrideMap.get(f.id) || f)
+  ];
 }
 
 export function resolveFoodIcon(name, customFoods = []) {
@@ -811,7 +841,7 @@ export function resolveMealIcons(meal, customFoods = []) {
 export function searchFoods(allFoods = [], query = '', category = 'all') {
   const q = String(query || '').trim().toLowerCase();
   const filtered = allFoods.filter((food) => {
-    if (category === 'saved') return Boolean(food.custom);
+    if (category === 'saved') return Boolean(food.custom || food.isOverride);
     if (category && category !== 'all') return food.category === category;
     return true;
   });
@@ -847,8 +877,10 @@ export function searchFoods(allFoods = [], query = '', category = 'all') {
 
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    if (Boolean(b.food.custom) !== Boolean(a.food.custom)) {
-      return b.food.custom ? 1 : -1;
+    const aSaved = Boolean(a.food.custom || a.food.isOverride);
+    const bSaved = Boolean(b.food.custom || b.food.isOverride);
+    if (bSaved !== aSaved) {
+      return bSaved ? 1 : -1;
     }
     return a.food.name.localeCompare(b.food.name);
   });

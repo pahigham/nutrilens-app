@@ -94,7 +94,7 @@ class NutriLensApp {
       loadDemoDataset: () => this.loadDemoDataset(),
       clearAllData: () => this.clearAllData(),
       saveCustomFood: (food) => this.saveCustomFood(food),
-      removeCustomFood: (id) => this.removeCustomFood(id),
+      removeCustomFood: (id, opts) => this.removeCustomFood(id, opts),
       markAlertRead: (id) => this.markAlertRead(id),
       markAllAlertsRead: (ids) => this.markAllAlertsRead(ids),
       dismissAlert: (id) => this.dismissAlert(id),
@@ -459,6 +459,9 @@ class NutriLensApp {
   }
 
   async saveCustomFood(food) {
+    this.state.customFoods = Array.isArray(this.state.customFoods) ? this.state.customFoods : [];
+    const existingIdx = food.id ? this.state.customFoods.findIndex((f) => f.id === food.id) : -1;
+    const isUpdating = existingIdx >= 0 || Boolean(food.isOverride);
     const item = {
       id: food.id || generateId('food'),
       name: String(food.name || 'Custom Food').trim(),
@@ -468,12 +471,11 @@ class NutriLensApp {
       estimatedGrams: Number(food.estimatedGrams) || 0,
       aliases: Array.isArray(food.aliases) ? food.aliases : [],
       nutrients: normalizeNutrients(food.nutrients),
-      custom: true,
+      custom: !food.isOverride,
+      isOverride: Boolean(food.isOverride),
       updatedAt: Date.now()
     };
-    this.state.customFoods = Array.isArray(this.state.customFoods) ? this.state.customFoods : [];
-    const idx = this.state.customFoods.findIndex((f) => f.id === item.id);
-    if (idx >= 0) this.state.customFoods[idx] = item;
+    if (existingIdx >= 0) this.state.customFoods[existingIdx] = item;
     else this.state.customFoods.unshift(item);
 
     this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
@@ -484,12 +486,15 @@ class NutriLensApp {
       setMeta('customFoods', this.state.customFoods),
       setMeta('deletedIds', this.state.deletedIds)
     ]);
-    this.showToast(`Saved "${item.name}" to Quick Foods.`, 'success');
+    this.showToast(
+      isUpdating ? `Updated "${item.name}" in Quick Foods.` : `Saved "${item.name}" to Quick Foods.`,
+      'success'
+    );
     this.refreshMirrorAndNotify('custom-food-save');
     return item;
   }
 
-  async removeCustomFood(id) {
+  async removeCustomFood(id, { isReset = false } = {}) {
     if (!id) return;
     this.state.customFoods = (this.state.customFoods || []).filter((f) => f.id !== id);
     this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
@@ -499,7 +504,7 @@ class NutriLensApp {
       setMeta('customFoods', this.state.customFoods),
       setMeta('deletedIds', this.state.deletedIds)
     ]);
-    this.showToast('Removed from Quick Foods.');
+    this.showToast(isReset ? 'Reset Quick Food to default values.' : 'Removed from Quick Foods.');
     this.refreshMirrorAndNotify('custom-food-delete');
   }
 

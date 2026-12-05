@@ -4,6 +4,7 @@ import {
   FOOD_CATEGORIES,
   getAllAvailableFoods,
   getCategoryDefaultIcon,
+  isBuiltInFoodId,
   resolveFoodIcon,
   scaleFoodToMealItem,
   searchFoods
@@ -828,20 +829,28 @@ export class LogMealView {
           <div class="alert-title-group">
             <strong>${escapeHtml(food.name)}</strong>
             ${food.custom ? '<span class="badge badge-info">Saved</span>' : ''}
+            ${food.isOverride ? '<span class="badge badge-warning">Edited</span>' : ''}
           </div>
           <div class="small muted num">
             ${escapeHtml(food.portionDescription)}${food.estimatedGrams ? ` (${food.estimatedGrams}g)` : ''} • <strong>${food.nutrients.calories} kcal</strong> • P ${food.nutrients.protein}g • C ${food.nutrients.carbs}g • F ${food.nutrients.fat}g
           </div>
         </div>
         <div class="quick-food-actions">
+          <button type="button" class="btn btn-xs btn-ghost" data-quick-edit="${escapeHtml(food.id)}">Edit</button>
           <button type="button" class="btn btn-xs btn-secondary" data-quick-add="${escapeHtml(food.id)}">+ Add</button>
           <button type="button" class="btn btn-xs btn-primary" data-quick-log="${escapeHtml(food.id)}">Log</button>
-          ${food.custom ? `<button type="button" class="btn btn-xs btn-ghost" data-quick-del-custom="${escapeHtml(food.id)}" aria-label="Delete saved food">×</button>` : ''}
         </div>
       </div>
     `).join('');
 
     const foodById = new Map(matches.map((f) => [f.id, f]));
+
+    listEl.querySelectorAll('[data-quick-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const food = foodById.get(btn.getAttribute('data-quick-edit'));
+        if (food) this.openQuickFoodModal({ food });
+      });
+    });
 
     listEl.querySelectorAll('[data-quick-add]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -854,18 +863,6 @@ export class LogMealView {
       btn.addEventListener('click', async () => {
         const food = foodById.get(btn.getAttribute('data-quick-log'));
         if (food) await this.quickLogSingleFood(food);
-      });
-    });
-
-    listEl.querySelectorAll('[data-quick-del-custom]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.getAttribute('data-quick-del-custom');
-        const food = foodById.get(id);
-        if (!food) return;
-        if (!window.confirm(`Remove "${food.name}" from My Saved Quick Foods?`)) return;
-        await this.ctx.removeCustomFood(id);
-        this.quickTray = this.quickTray.filter((e) => e.food.id !== id);
-        this.render();
       });
     });
   }
@@ -1026,18 +1023,37 @@ export class LogMealView {
   }
 
   openCustomFoodModal(prefillName = '') {
+    this.openQuickFoodModal({ prefillName });
+  }
+
+  openQuickFoodModal({ food = null, prefillName = '' } = {}) {
+    const isEditing = Boolean(food);
+    const isBuiltIn = Boolean(food && isBuiltInFoodId(food.id));
+    const isOverride = Boolean(food?.isOverride);
+    const isPureCustom = Boolean(food && !isBuiltIn);
+
     const editableCategories = FOOD_CATEGORIES.filter((c) => c.id !== 'all' && c.id !== 'saved');
-    let selectedIcon = getCategoryDefaultIcon('snacks');
-    let userPickedIcon = false;
+    const initialCategory = food?.category || 'snacks';
+    const baseGrams = food ? (Number(food.estimatedGrams) || 0) : 100;
+    const baseNutrients = food ? normalizeNutrients(food.nutrients) : createEmptyNutrients();
+
+    let selectedIcon = food
+      ? (food.icon || getCategoryDefaultIcon(initialCategory))
+      : getCategoryDefaultIcon(initialCategory);
+    let userPickedIcon = isEditing;
+
     this.ctx.openModal(`
       <div class="card-header">
-        <h3 class="card-title">Add Custom Quick Food</h3>
+        <div>
+          <h3 class="card-title">${isEditing ? 'Edit Quick Food' : 'Add Custom Quick Food'}</h3>
+          ${isEditing ? `<p class="card-subtitle">Log a one-off adjustment below, or save changes permanently to update this Quick Food.</p>` : ''}
+        </div>
         <button type="button" class="btn btn-xs btn-ghost" data-close-modal>Close</button>
       </div>
       <div class="form-grid">
         <div class="field">
           <label class="field-label" for="cf-name">Food Name</label>
-          <input id="cf-name" type="text" class="input" placeholder="e.g., Oat Milk Latte" value="${escapeHtml(prefillName)}">
+          <input id="cf-name" type="text" class="input" placeholder="e.g., Large Banana" value="${escapeHtml(food ? food.name : prefillName)}">
         </div>
         <div class="field">
           <label class="field-label">Icon</label>
@@ -1050,26 +1066,38 @@ export class LogMealView {
         <div class="form-grid form-grid-3">
           <div class="field">
             <label class="field-label" for="cf-portion">Serving Size</label>
-            <input id="cf-portion" type="text" class="input" value="1 serving">
+            <input id="cf-portion" type="text" class="input" value="${escapeHtml(food ? (food.portionDescription || '1 serving') : '1 serving')}">
           </div>
           <div class="field">
             <label class="field-label" for="cf-grams">Est. Grams (g)</label>
-            <input id="cf-grams" type="number" min="0" step="1" class="input num" value="100">
+            <input id="cf-grams" type="number" min="0" step="1" class="input num" data-cf-scalable value="${baseGrams}">
           </div>
           <div class="field">
             <label class="field-label" for="cf-category">Category</label>
             <select id="cf-category" class="select">
-              ${editableCategories.map((c) => `<option value="${c.id}" ${c.id === 'snacks' ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
+              ${editableCategories.map((c) => `<option value="${c.id}" ${c.id === initialCategory ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
             </select>
           </div>
         </div>
+
+        ${isEditing ? `
+          <div class="field">
+            <label class="field-label">Quick Portion Scale (scales grams &amp; all nutrients)</label>
+            <div class="chip-row">
+              ${[0.5, 0.75, 1, 1.25, 1.5, 2].map((f) => `
+                <button type="button" class="chip ${f === 1 ? 'active' : ''}" data-cf-scale="${f}">${f}×</button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
         <div class="review-item-nutrients">
           ${['calories', 'protein', 'carbs', 'fat', 'saturatedFat', 'fiber', 'sugars', 'sodium'].map((nk) => {
             const nMeta = NUTRIENTS.find((n) => n.key === nk);
             return `
               <div class="field">
                 <label class="field-label" for="cf-${nk}">${nMeta.label} (${nMeta.unit})</label>
-                <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" value="0">
+                <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-scalable value="${baseNutrients[nk] ?? 0}">
               </div>
             `;
           }).join('')}
@@ -1082,17 +1110,30 @@ export class LogMealView {
               return `
                 <div class="field">
                   <label class="field-label" for="cf-${nk}">${nMeta.label} (${nMeta.unit})</label>
-                  <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" value="0">
+                  <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-scalable value="${baseNutrients[nk] ?? 0}">
                 </div>
               `;
             }).join('')}
           </div>
         </details>
-        <div class="switch-row">
-          <label class="small" for="cf-add-tray">Also add 1 serving to current Quick Meal tray</label>
-          <input id="cf-add-tray" type="checkbox" class="switch-input" checked>
-        </div>
-        <button type="button" id="btn-save-custom-food" class="btn btn-primary">Save Food</button>
+
+        ${isEditing ? `
+          <div class="btn-row">
+            <button type="button" id="btn-cf-log-once" class="btn btn-sm btn-primary" style="flex: 1;">Log Once (This Time Only)</button>
+            <button type="button" id="btn-cf-add-once" class="btn btn-sm btn-secondary">+ Add Once to Tray</button>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-cf-save-permanent" class="btn btn-sm btn-secondary" style="flex: 1;">Save Permanently</button>
+            ${isOverride ? `<button type="button" id="btn-cf-reset-default" class="btn btn-sm btn-ghost">Reset to Default</button>` : ''}
+            ${isPureCustom ? `<button type="button" id="btn-cf-delete-custom" class="btn btn-sm btn-danger">Delete Food</button>` : ''}
+          </div>
+        ` : `
+          <div class="switch-row">
+            <label class="small" for="cf-add-tray">Also add 1 serving to current Quick Meal tray</label>
+            <input id="cf-add-tray" type="checkbox" class="switch-input" checked>
+          </div>
+          <button type="button" id="btn-save-custom-food" class="btn btn-primary">Save Food</button>
+        `}
       </div>
     `);
 
@@ -1116,11 +1157,34 @@ export class LogMealView {
       }
     });
 
-    document.getElementById('btn-save-custom-food')?.addEventListener('click', async () => {
+    if (isEditing) {
+      document.querySelectorAll('[data-cf-scale]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const factor = Number(chip.getAttribute('data-cf-scale')) || 1;
+          const gramsInput = document.getElementById('cf-grams');
+          if (gramsInput) gramsInput.value = String(Math.round(baseGrams * factor));
+          for (const n of NUTRIENTS) {
+            const inp = document.getElementById(`cf-${n.key}`);
+            if (inp) inp.value = String(roundTo((baseNutrients[n.key] || 0) * factor, n.decimals));
+          }
+          document.querySelectorAll('[data-cf-scale]').forEach((c) => {
+            c.classList.toggle('active', Number(c.getAttribute('data-cf-scale')) === factor);
+          });
+        });
+      });
+
+      document.querySelectorAll('[data-cf-scalable]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          document.querySelectorAll('[data-cf-scale]').forEach((c) => c.classList.remove('active'));
+        });
+      });
+    }
+
+    const readFormFood = () => {
       const name = document.getElementById('cf-name')?.value.trim();
       if (!name) {
         this.ctx.toast('Enter a food name first.', 'warning');
-        return;
+        return null;
       }
       const nutrients = {};
       for (const n of NUTRIENTS) {
@@ -1128,14 +1192,79 @@ export class LogMealView {
         nutrients[n.key] = Number.isFinite(val) && val >= 0 ? val : 0;
       }
       const category = document.getElementById('cf-category')?.value || 'snacks';
-      const saved = await this.ctx.saveCustomFood({
+      return {
         name,
         icon: selectedIcon || getCategoryDefaultIcon(category),
         portionDescription: document.getElementById('cf-portion')?.value.trim() || '1 serving',
         estimatedGrams: Number(document.getElementById('cf-grams')?.value) || 0,
         category,
+        aliases: food?.aliases || [],
         nutrients
+      };
+    };
+
+    document.getElementById('btn-cf-log-once')?.addEventListener('click', async () => {
+      const parsed = readFormFood();
+      if (!parsed) return;
+      this.ctx.closeModal();
+      await this.quickLogSingleFood(parsed);
+    });
+
+    document.getElementById('btn-cf-add-once')?.addEventListener('click', () => {
+      const parsed = readFormFood();
+      if (!parsed) return;
+      this.quickTray.push({
+        food: { ...parsed, id: generateId('once') },
+        qty: 1
       });
+      this.ctx.closeModal();
+      this.renderQuickTray();
+      this.ctx.toast(`Added "${parsed.name}" once to meal.`, 'success');
+    });
+
+    document.getElementById('btn-cf-save-permanent')?.addEventListener('click', async () => {
+      const parsed = readFormFood();
+      if (!parsed || !food) return;
+      const saved = await this.ctx.saveCustomFood({
+        ...parsed,
+        id: food.id,
+        isOverride: isBuiltIn
+      });
+      const resolved = this.getAvailableQuickFoods().find((f) => f.id === saved.id) || saved;
+      this.quickTray.forEach((entry) => {
+        if (entry.food.id === resolved.id) entry.food = resolved;
+      });
+      this.ctx.closeModal();
+      this.render();
+    });
+
+    document.getElementById('btn-cf-reset-default')?.addEventListener('click', async () => {
+      if (!food) return;
+      if (!window.confirm(`Reset "${food.name}" back to NutriLens default values?`)) return;
+      await this.ctx.removeCustomFood(food.id, { isReset: true });
+      const resolved = this.getAvailableQuickFoods().find((f) => f.id === food.id);
+      if (resolved) {
+        this.quickTray.forEach((entry) => {
+          if (entry.food.id === resolved.id) entry.food = resolved;
+        });
+      }
+      this.ctx.closeModal();
+      this.render();
+    });
+
+    document.getElementById('btn-cf-delete-custom')?.addEventListener('click', async () => {
+      if (!food) return;
+      if (!window.confirm(`Remove "${food.name}" from My Saved Quick Foods?`)) return;
+      await this.ctx.removeCustomFood(food.id);
+      this.quickTray = this.quickTray.filter((e) => e.food.id !== food.id);
+      this.ctx.closeModal();
+      this.render();
+    });
+
+    document.getElementById('btn-save-custom-food')?.addEventListener('click', async () => {
+      const parsed = readFormFood();
+      if (!parsed) return;
+      const saved = await this.ctx.saveCustomFood(parsed);
       const addToTray = Boolean(document.getElementById('cf-add-tray')?.checked);
       this.ctx.closeModal();
       if (addToTray && saved) {
