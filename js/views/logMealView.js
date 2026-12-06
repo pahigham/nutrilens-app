@@ -1074,7 +1074,7 @@ export class LogMealView {
           </div>
           <div class="field">
             <label class="field-label" for="cf-grams">Est. Grams (g)</label>
-            <input id="cf-grams" type="number" min="0" step="1" class="input num" data-cf-scalable value="${baseGrams}">
+            <input id="cf-grams" type="number" min="0" step="1" class="input num" value="${baseGrams}">
           </div>
           <div class="field">
             <label class="field-label" for="cf-category">Category</label>
@@ -1083,6 +1083,13 @@ export class LogMealView {
             </select>
           </div>
         </div>
+
+        ${isEditing && baseGrams > 0 ? `
+          <label class="switch-row" style="padding: 6px 10px; background: var(--surface-alt); border-radius: var(--radius-sm);">
+            <span class="small">Auto-scale all nutrients when weight (g) changes</span>
+            <input id="cf-scale-by-weight" type="checkbox" class="switch-input" checked>
+          </label>
+        ` : ''}
 
         ${isEditing ? `
           <div class="field">
@@ -1101,7 +1108,7 @@ export class LogMealView {
             return `
               <div class="field">
                 <label class="field-label" for="cf-${nk}">${nMeta.label} (${nMeta.unit})</label>
-                <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-scalable value="${baseNutrients[nk] ?? 0}">
+                <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-nutrient="${nk}" value="${baseNutrients[nk] ?? 0}">
               </div>
             `;
           }).join('')}
@@ -1114,7 +1121,7 @@ export class LogMealView {
               return `
                 <div class="field">
                   <label class="field-label" for="cf-${nk}">${nMeta.label} (${nMeta.unit})</label>
-                  <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-scalable value="${baseNutrients[nk] ?? 0}">
+                  <input id="cf-${nk}" type="number" min="0" step="${nMeta.decimals ? '0.1' : '1'}" class="input input-sm num" data-cf-nutrient="${nk}" value="${baseNutrients[nk] ?? 0}">
                 </div>
               `;
             }).join('')}
@@ -1162,24 +1169,84 @@ export class LogMealView {
     });
 
     if (isEditing) {
+      let refGrams = baseGrams;
+      let refNutrients = { ...baseNutrients };
+      let nutrientsManuallyEdited = false;
+
+      const applyNutrientsFromFactor = (factor, sourceNutrients) => {
+        for (const n of NUTRIENTS) {
+          const inp = document.getElementById(`cf-${n.key}`);
+          if (inp) inp.value = String(roundTo((sourceNutrients[n.key] || 0) * factor, n.decimals));
+        }
+      };
+
+      const snapshotCurrentAsReference = () => {
+        const g = Number(document.getElementById('cf-grams')?.value);
+        if (!Number.isFinite(g) || g <= 0) return;
+        refGrams = g;
+        const next = {};
+        for (const n of NUTRIENTS) {
+          const v = Number(document.getElementById(`cf-${n.key}`)?.value);
+          next[n.key] = Number.isFinite(v) && v >= 0 ? v : 0;
+        }
+        refNutrients = next;
+      };
+
+      const syncScaleChips = (gramsVal) => {
+        document.querySelectorAll('[data-cf-scale]').forEach((c) => {
+          if (nutrientsManuallyEdited || !Number.isFinite(gramsVal) || baseGrams <= 0) {
+            c.classList.remove('active');
+            return;
+          }
+          const chipFactor = Number(c.getAttribute('data-cf-scale'));
+          c.classList.toggle('active', Math.round(gramsVal) === Math.round(baseGrams * chipFactor));
+        });
+      };
+
       document.querySelectorAll('[data-cf-scale]').forEach((chip) => {
         chip.addEventListener('click', () => {
           const factor = Number(chip.getAttribute('data-cf-scale')) || 1;
+          nutrientsManuallyEdited = false;
+          refGrams = baseGrams;
+          refNutrients = { ...baseNutrients };
           const gramsInput = document.getElementById('cf-grams');
           if (gramsInput) gramsInput.value = String(Math.round(baseGrams * factor));
-          for (const n of NUTRIENTS) {
-            const inp = document.getElementById(`cf-${n.key}`);
-            if (inp) inp.value = String(roundTo((baseNutrients[n.key] || 0) * factor, n.decimals));
-          }
+          applyNutrientsFromFactor(factor, baseNutrients);
           document.querySelectorAll('[data-cf-scale]').forEach((c) => {
             c.classList.toggle('active', Number(c.getAttribute('data-cf-scale')) === factor);
           });
         });
       });
 
-      document.querySelectorAll('[data-cf-scalable]').forEach((inp) => {
-        inp.addEventListener('input', () => {
+      document.getElementById('cf-grams')?.addEventListener('input', (e) => {
+        const autoScale = Boolean(document.getElementById('cf-scale-by-weight')?.checked);
+        if (!autoScale || refGrams <= 0) {
           document.querySelectorAll('[data-cf-scale]').forEach((c) => c.classList.remove('active'));
+          return;
+        }
+        const raw = e.target.value.trim();
+        if (raw === '') {
+          document.querySelectorAll('[data-cf-scale]').forEach((c) => c.classList.remove('active'));
+          return;
+        }
+        const newGrams = Number(raw);
+        if (!Number.isFinite(newGrams) || newGrams < 0) return;
+        const factor = newGrams / refGrams;
+        applyNutrientsFromFactor(factor, refNutrients);
+        syncScaleChips(newGrams);
+      });
+
+      document.getElementById('cf-scale-by-weight')?.addEventListener('change', (e) => {
+        if (e.target.checked) {
+          snapshotCurrentAsReference();
+        }
+      });
+
+      document.querySelectorAll('[data-cf-nutrient]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          nutrientsManuallyEdited = true;
+          document.querySelectorAll('[data-cf-scale]').forEach((c) => c.classList.remove('active'));
+          snapshotCurrentAsReference();
         });
       });
     }
