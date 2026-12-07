@@ -51,6 +51,8 @@ export class LogMealView {
     this.quickCategory = 'all';
     this.quickTray = [];
     this.quickMealName = '';
+    this.reviewScaleByWeight = true;
+    this.reviewItemScaleRefs = new Map();
   }
 
   onDeactivate() {
@@ -63,6 +65,7 @@ export class LogMealView {
 
   loadMealForEdit(meal) {
     this.onDeactivate();
+    this.reviewItemScaleRefs.clear();
     this.editingMealId = meal.id;
     this.frames = [];
     this.audio = null;
@@ -91,6 +94,7 @@ export class LogMealView {
   }
 
   startBlankManualMeal() {
+    this.reviewItemScaleRefs.clear();
     this.editingMealId = null;
     this.reviewDraft = {
       mealName: 'Custom Meal',
@@ -115,6 +119,7 @@ export class LogMealView {
   }
 
   resetDraft({ skipRender = false } = {}) {
+    this.reviewItemScaleRefs.clear();
     this.editingMealId = null;
     this.reviewDraft = null;
     this.frames = [];
@@ -251,6 +256,7 @@ export class LogMealView {
         assumptions: revised.assumptions,
         items: revised.items
       };
+      this.reviewItemScaleRefs.clear();
       this.correctiveNote = '';
       this.ctx.toast('Updated analysis with your correction.', 'success');
     } catch (err) {
@@ -1347,6 +1353,15 @@ export class LogMealView {
 
   renderReviewEditor() {
     const draft = this.reviewDraft;
+    for (const item of draft.items || []) {
+      if (!item.id) item.id = generateId('item');
+      if (!this.reviewItemScaleRefs.has(item.id)) {
+        this.reviewItemScaleRefs.set(item.id, {
+          refGrams: Number(item.estimatedGrams) || 0,
+          refNutrients: normalizeNutrients(item.nutrients)
+        });
+      }
+    }
     const totals = computeMealTotals(draft);
     const pct = Number(draft.portionPercent ?? 100);
     const factor = pct / 100;
@@ -1446,11 +1461,15 @@ export class LogMealView {
           <h3 class="card-title">Itemized Breakdown (${draft.items.length})</h3>
           <button type="button" id="btn-add-review-item" class="btn btn-xs btn-secondary">+ Add Item</button>
         </div>
+        <label class="switch-row" style="margin-bottom: 10px; padding: 6px 10px; background: var(--surface-alt); border-radius: var(--radius-sm);">
+          <span class="small">Auto-scale item nutrients when weight (g) changes</span>
+          <input id="rev-scale-by-weight" type="checkbox" class="switch-input" ${this.reviewScaleByWeight ? 'checked' : ''}>
+        </label>
         <div class="meal-list">
           ${draft.items.map((item, idx) => `
             <div class="review-item" data-item-idx="${idx}">
               <div class="date-bar">
-                <strong class="small">Item #${idx + 1} (at 100% base • scaled: ${Math.round((item.nutrients.calories || 0) * factor)} kcal)</strong>
+                <strong class="small">Item #${idx + 1} (at 100% base • scaled: <span data-item-scaled-kcal="${idx}">${Math.round((item.nutrients.calories || 0) * factor)}</span> kcal)</strong>
                 <div class="btn-row">
                   <button type="button" class="btn btn-xs btn-secondary" data-save-quick-item="${idx}">Save Food</button>
                   <button type="button" class="btn btn-xs btn-danger" data-del-item="${idx}">Delete</button>
@@ -1549,6 +1568,11 @@ export class LogMealView {
         </div>
       `).join('');
     }
+    const factor = Number(this.reviewDraft.portionPercent ?? 100) / 100;
+    (this.reviewDraft.items || []).forEach((it, idx) => {
+      const el = this.container.querySelector(`[data-item-scaled-kcal="${idx}"]`);
+      if (el) el.textContent = String(Math.round((it.nutrients?.calories || 0) * factor));
+    });
   }
 
   bindReviewEvents() {
@@ -1627,13 +1651,49 @@ export class LogMealView {
       });
     });
 
+    this.container.querySelector('#rev-scale-by-weight')?.addEventListener('change', (e) => {
+      this.reviewScaleByWeight = e.target.checked;
+      if (this.reviewScaleByWeight) {
+        for (const it of this.reviewDraft.items || []) {
+          if (Number(it.estimatedGrams) > 0) {
+            this.reviewItemScaleRefs.set(it.id, {
+              refGrams: Number(it.estimatedGrams),
+              refNutrients: normalizeNutrients(it.nutrients)
+            });
+          }
+        }
+      }
+    });
+
     this.container.querySelectorAll('[data-item-field]').forEach((inp) => {
       inp.addEventListener('input', (e) => {
         const idx = Number(inp.getAttribute('data-idx'));
         const field = inp.getAttribute('data-item-field');
         const item = this.reviewDraft.items[idx];
         if (!item) return;
-        item[field] = field === 'estimatedGrams' ? Math.max(0, Number(e.target.value) || 0) : e.target.value;
+        if (field !== 'estimatedGrams') {
+          item[field] = e.target.value;
+          return;
+        }
+        const raw = String(e.target.value ?? '').trim();
+        if (raw === '') return;
+        const newGrams = Number(raw);
+        if (!Number.isFinite(newGrams) || newGrams < 0) return;
+        item.estimatedGrams = newGrams;
+
+        if (this.reviewScaleByWeight) {
+          const ref = this.reviewItemScaleRefs.get(item.id);
+          if (ref && ref.refGrams > 0) {
+            const factor = newGrams / ref.refGrams;
+            for (const n of NUTRIENTS) {
+              const scaled = roundTo((ref.refNutrients[n.key] || 0) * factor, n.decimals);
+              item.nutrients[n.key] = scaled;
+              const nutInp = this.container.querySelector(`[data-item-nutrient="${n.key}"][data-idx="${idx}"]`);
+              if (nutInp) nutInp.value = String(scaled);
+            }
+            this.updateLiveTotalsUI();
+          }
+        }
       });
     });
 
@@ -1643,8 +1703,15 @@ export class LogMealView {
         const nk = inp.getAttribute('data-item-nutrient');
         const item = this.reviewDraft.items[idx];
         if (!item) return;
+        const decimals = NUTRIENTS.find((n) => n.key === nk)?.decimals ?? 1;
         const val = Number(e.target.value);
-        item.nutrients[nk] = Number.isFinite(val) && val >= 0 ? roundTo(val, 1) : 0;
+        item.nutrients[nk] = Number.isFinite(val) && val >= 0 ? roundTo(val, decimals) : 0;
+        if (Number(item.estimatedGrams) > 0) {
+          this.reviewItemScaleRefs.set(item.id, {
+            refGrams: Number(item.estimatedGrams),
+            refNutrients: normalizeNutrients(item.nutrients)
+          });
+        }
         this.updateLiveTotalsUI();
       });
     });
