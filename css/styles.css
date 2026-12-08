@@ -288,10 +288,17 @@ html, body {
   flex-shrink: 0;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
   padding-bottom: env(safe-area-inset-bottom);
   z-index: 20;
+}
+
+.bottom-nav-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  width: 100%;
+  padding: 0 14px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .nav-item {
