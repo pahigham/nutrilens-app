@@ -1,5 +1,5 @@
 import { DEFAULT_GEMINI_MODEL, DEPRECATED_GEMINI_MODELS, DIETARY_PATTERNS } from './constants.js';
-import { generateId, normalizeNutrients } from './utils.js';
+import { addDays, formatDateFull, generateId, normalizeNutrients, parseLocalDateKey, toLocalDateKey } from './utils.js';
 
 export const MEAL_ANALYSIS_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -136,10 +136,266 @@ function extractKeywords(text = '') {
   return [...new Set(words)];
 }
 
-export function buildMealHistoryContext({ meals = [], aiMemory = [], transcript = '', correctiveNote = '' } = {}) {
-  const keywords = extractKeywords(`${transcript || ''} ${correctiveNote || ''}`);
+const MONTH_NAME_MAP = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12
+};
+
+const WEEKDAY_NAME_MAP = {
+  sunday: 0, sun: 0,
+  monday: 1, mon: 1,
+  tuesday: 2, tue: 2, tues: 2,
+  wednesday: 3, wed: 3,
+  thursday: 4, thu: 4, thur: 4, thurs: 4,
+  friday: 5, fri: 5,
+  saturday: 6, sat: 6
+};
+
+const NUMBER_WORD_MAP = {
+  a: 1, an: 1, one: 1,
+  two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10, fourteen: 14
+};
+
+function buildValidDateKey(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(year, month - 1, day, 12, 0, 0, 0);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+  return toLocalDateKey(d);
+}
+
+function resolveMonthDayWithoutYear(month, day, todayKey) {
+  const todayDate = parseLocalDateKey(todayKey);
+  const currentYear = todayDate.getFullYear();
+  const candidate = buildValidDateKey(currentYear, month, day);
+  if (candidate && candidate <= todayKey) return candidate;
+  const prevYearCandidate = buildValidDateKey(currentYear - 1, month, day);
+  if (prevYearCandidate) return prevYearCandidate;
+  if (month === 2 && day === 29) {
+    for (let offset = 2; offset <= 4; offset++) {
+      const leapCandidate = buildValidDateKey(currentYear - offset, 2, 29);
+      if (leapCandidate) return leapCandidate;
+    }
+  }
+  return null;
+}
+
+export function extractMentionedDateKeys(text = '', todayKey = toLocalDateKey(), availableDateKeys = null) {
+  const raw = String(text || '').toLowerCase();
+  if (!raw.trim()) return [];
+
+  const seen = new Set();
+  const results = [];
+  const addKey = (k) => {
+    if (k && !seen.has(k) && results.length < 6) {
+      seen.add(k);
+      results.push(k);
+    }
+  };
+
+  // 1. Relative keywords
+  let relText = raw;
+  if (/\bday before yesterday\b/.test(relText)) {
+    addKey(addDays(todayKey, -2));
+    relText = relText.replace(/\bday before yesterday\b/g, ' ');
+  }
+  if (/\byesterday\b/.test(relText)) {
+    addKey(addDays(todayKey, -1));
+  }
+  if (/\b(?:today|this morning|earlier today)\b/.test(relText)) {
+    addKey(todayKey);
+  }
+
+  const daysAgoRe = /\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|fourteen)\s+days?\s+ago\b/g;
+  let m;
+  while ((m = daysAgoRe.exec(raw)) !== null) {
+    const n = /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORD_MAP[m[1]];
+    if (n >= 1 && n <= 365) addKey(addDays(todayKey, -n));
+  }
+
+  const weeksAgoRe = /\b(\d{1,2}|a|an|one|two|three|four)\s+weeks?\s+ago\b/g;
+  while ((m = weeksAgoRe.exec(raw)) !== null) {
+    const n = /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORD_MAP[m[1]];
+    if (n >= 1 && n <= 52) addKey(addDays(todayKey, -n * 7));
+  }
+
+  // 2. Weekdays (avoid false positives like "sun-dried" or "sat fat")
+  const todayDate = parseLocalDateKey(todayKey);
+  const todayDow = todayDate.getDay();
+
+  const fullWeekdayRe = /\b(?:(last|this|on)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g;
+  while ((m = fullWeekdayRe.exec(raw)) !== null) {
+    const qualifier = m[1] || '';
+    const targetDow = WEEKDAY_NAME_MAP[m[2]];
+    let diff = (todayDow - targetDow + 7) % 7;
+    if (diff === 0 && qualifier !== 'this') diff = 7;
+    addKey(addDays(todayKey, -diff));
+  }
+
+  const abbrWeekdayRe = /\b(last|this|on)\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/g;
+  while ((m = abbrWeekdayRe.exec(raw)) !== null) {
+    const qualifier = m[1];
+    const targetDow = WEEKDAY_NAME_MAP[m[2]];
+    let diff = (todayDow - targetDow + 7) % 7;
+    if (diff === 0 && qualifier !== 'this') diff = 7;
+    addKey(addDays(todayKey, -diff));
+  }
+
+  // 3. Month-name dates
+  const dayMonthRe = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:[\s,]+(\d{2,4}))?\b/g;
+  while ((m = dayMonthRe.exec(raw)) !== null) {
+    const day = Number(m[1]);
+    const month = MONTH_NAME_MAP[m[2]];
+    const yearStr = m[3];
+    if (yearStr) {
+      let yr = Number(yearStr);
+      if (yr < 100) yr += 2000;
+      addKey(buildValidDateKey(yr, month, day));
+    } else {
+      addKey(resolveMonthDayWithoutYear(month, day, todayKey));
+    }
+  }
+
+  const monthDayRe = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:[\s,]+(\d{2,4}))?\b/g;
+  while ((m = monthDayRe.exec(raw)) !== null) {
+    const month = MONTH_NAME_MAP[m[1]];
+    const day = Number(m[2]);
+    const yearStr = m[3];
+    if (yearStr) {
+      let yr = Number(yearStr);
+      if (yr < 100) yr += 2000;
+      addKey(buildValidDateKey(yr, month, day));
+    } else {
+      addKey(resolveMonthDayWithoutYear(month, day, todayKey));
+    }
+  }
+
+  // 4. Ordinal day-of-month without month name (skip when followed by a month name)
+  const ordinalDayRe = /\b(?:on|from|of)\s+the\s+(\d{1,2})(?:st|nd|rd|th)\b(?!\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/g;
+  while ((m = ordinalDayRe.exec(raw)) !== null) {
+    const day = Number(m[1]);
+    let yr = todayDate.getFullYear();
+    let mo = todayDate.getMonth() + 1;
+    if (day > todayDate.getDate()) {
+      mo -= 1;
+      if (mo < 1) {
+        mo = 12;
+        yr -= 1;
+      }
+    }
+    addKey(buildValidDateKey(yr, mo, day));
+  }
+
+  // 5. ISO numeric dates (YYYY-MM-DD)
+  const isoDateRe = /\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/g;
+  while ((m = isoDateRe.exec(raw)) !== null) {
+    addKey(buildValidDateKey(Number(m[1]), Number(m[2]), Number(m[3])));
+  }
+
+  // 6. Slash/dash numeric dates (smart UK DD/MM + US MM/DD, ignoring fractions like 1/2 cup)
+  const slashDateRe = /(?:^|[\s,(])((?:on|from|date|dated)\s+)?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?(?=$|[\s,.)!?])/g;
+  while ((m = slashDateRe.exec(raw)) !== null) {
+    const hasPrep = Boolean(m[1]);
+    const a = Number(m[2]);
+    const b = Number(m[3]);
+    const yearStr = m[4];
+    if (!yearStr && !hasPrep && a <= 12 && b <= 12) continue;
+
+    let yr = null;
+    if (yearStr) {
+      yr = Number(yearStr);
+      if (yr < 100) yr += 2000;
+    }
+
+    if (a > 12) {
+      addKey(yr !== null ? buildValidDateKey(yr, b, a) : resolveMonthDayWithoutYear(b, a, todayKey));
+    } else if (b > 12) {
+      addKey(yr !== null ? buildValidDateKey(yr, a, b) : resolveMonthDayWithoutYear(a, b, todayKey));
+    } else {
+      const ukKey = yr !== null ? buildValidDateKey(yr, b, a) : resolveMonthDayWithoutYear(b, a, todayKey);
+      const usKey = yr !== null ? buildValidDateKey(yr, a, b) : resolveMonthDayWithoutYear(a, b, todayKey);
+      if (availableDateKeys instanceof Set) {
+        let matchedAny = false;
+        if (ukKey && availableDateKeys.has(ukKey)) {
+          addKey(ukKey);
+          matchedAny = true;
+        }
+        if (usKey && usKey !== ukKey && availableDateKeys.has(usKey)) {
+          addKey(usKey);
+          matchedAny = true;
+        }
+        if (!matchedAny) addKey(ukKey);
+      } else {
+        addKey(ukKey);
+        if (usKey && usKey !== ukKey && usKey <= todayKey) addKey(usKey);
+      }
+    }
+  }
+
+  return results;
+}
+
+function getMealDateKey(meal) {
+  return meal?.dateKey || (meal?.timestamp ? toLocalDateKey(meal.timestamp) : '');
+}
+
+function formatItemNutrientsCompact(nutrients) {
+  const n = normalizeNutrients(nutrients);
+  let out = `${Math.round(n.calories)} kcal | P ${n.protein}g, C ${n.carbs}g, F ${n.fat}g, SatF ${n.saturatedFat}g, Fib ${n.fiber}g, Sug ${n.sugars}g, Na ${Math.round(n.sodium)}mg`;
+  const micros = [];
+  if (n.potassium > 0) micros.push(`K ${Math.round(n.potassium)}mg`);
+  if (n.calcium > 0) micros.push(`Ca ${Math.round(n.calcium)}mg`);
+  if (n.iron > 0) micros.push(`Fe ${n.iron}mg`);
+  if (n.vitaminC > 0) micros.push(`VitC ${Math.round(n.vitaminC)}mg`);
+  if (n.vitaminD > 0) micros.push(`VitD ${n.vitaminD}mcg`);
+  if (n.vitaminB12 > 0) micros.push(`B12 ${n.vitaminB12}mcg`);
+  if (micros.length > 0) out += ` | ${micros.join(', ')}`;
+  return out;
+}
+
+function formatMealLineForContext(meal) {
+  const dateKey = getMealDateKey(meal);
+  const weekdayShort = dateKey
+    ? parseLocalDateKey(dateKey).toLocaleDateString('en-US', { weekday: 'short' })
+    : '';
+  const mealTypeRaw = String(meal.mealType || 'snack');
+  const mealTypeLabel = mealTypeRaw.charAt(0).toUpperCase() + mealTypeRaw.slice(1);
+  const portionNote = meal.portionPercent != null && Number(meal.portionPercent) !== 100
+    ? ` (eaten: ${meal.portionPercent}%)`
+    : '';
+  const mealNote = String(meal.transcript || '').trim().slice(0, 90);
+  const noteHint = mealNote && /\d|label|carton|box|pack|brand|per\s*100/i.test(mealNote)
+    ? ` [note: "${mealNote}"]`
+    : '';
+
+  const lines = [`- [${dateKey}${weekdayShort ? ` (${weekdayShort})` : ''} • ${mealTypeLabel}] ${meal.mealName || 'Meal'}${portionNote}${noteHint}`];
+  for (const item of (meal.items || [])) {
+    const portion = item.portionDescription ? `${item.portionDescription}, ` : '';
+    const grams = Number(item.estimatedGrams) ? `${Math.round(item.estimatedGrams)}g` : 'portion';
+    lines.push(`  • ${item.name || 'Food Item'} (${portion}${grams}): ${formatItemNutrientsCompact(item.nutrients)}`);
+  }
+  return lines.join('\n');
+}
+
+export function buildMealHistoryContext({ meals = [], aiMemory = [], transcript = '', correctiveNote = '', now = new Date() } = {}) {
+  const combinedQuery = `${transcript || ''} ${correctiveNote || ''}`;
+  const keywords = extractKeywords(combinedQuery);
+  const todayKey = toLocalDateKey(now);
+  const sevenDaysAgoKey = addDays(todayKey, -7);
   const sections = [];
 
+  // Section 1: Saved product & label memory
   if (Array.isArray(aiMemory) && aiMemory.length > 0) {
     const scoredNotes = aiMemory
       .filter((m) => m && m.foodName && m.note)
@@ -161,10 +417,68 @@ export function buildMealHistoryContext({ meals = [], aiMemory = [], transcript 
 
   if (Array.isArray(meals) && meals.length > 0) {
     const sortedMeals = [...meals].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
-    const itemMap = new Map();
+    const mealsByDate = new Map();
+    for (const meal of sortedMeals) {
+      const dk = getMealDateKey(meal);
+      if (!dk) continue;
+      if (!mealsByDate.has(dk)) mealsByDate.set(dk, []);
+      mealsByDate.get(dk).push(meal);
+    }
+    for (const dayMeals of mealsByDate.values()) {
+      dayMeals.sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+    }
+    const availableDateKeys = new Set(mealsByDate.keys());
 
+    // Section 2: Meals from explicitly referenced date(s)
+    const mentionedDateKeys = extractMentionedDateKeys(combinedQuery, todayKey, availableDateKeys);
+    const includedDateKeys = new Set();
+    const recentItemNames = new Set();
+
+    if (mentionedDateKeys.length > 0) {
+      const refLines = ['MEALS FROM REFERENCED DATE(S) (user mentioned these date(s) — match & reuse exact values):'];
+      for (const dk of mentionedDateKeys) {
+        includedDateKeys.add(dk);
+        const dayMeals = mealsByDate.get(dk);
+        if (dayMeals && dayMeals.length > 0) {
+          for (const meal of dayMeals) {
+            refLines.push(formatMealLineForContext(meal));
+            for (const it of (meal.items || [])) {
+              const normName = String(it?.name || '').trim().toLowerCase();
+              if (normName) recentItemNames.add(normName);
+            }
+          }
+        } else {
+          refLines.push(`- [${dk} (${formatDateFull(dk)})]: No meals logged on this date.`);
+        }
+      }
+      sections.push(refLines.join('\n'));
+    }
+
+    // Section 3: Recent logged meals from last 7 days (excluding already-included referenced dates)
+    const recentMeals = sortedMeals
+      .filter((meal) => {
+        const dk = getMealDateKey(meal);
+        return dk && dk >= sevenDaysAgoKey && !includedDateKeys.has(dk);
+      })
+      .slice(0, 18);
+
+    if (recentMeals.length > 0) {
+      const recentLines = ['RECENT LOGGED MEALS (LAST 7 DAYS):'];
+      for (const meal of recentMeals) {
+        recentLines.push(formatMealLineForContext(meal));
+        for (const it of (meal.items || [])) {
+          const normName = String(it?.name || '').trim().toLowerCase();
+          if (normName) recentItemNames.add(normName);
+        }
+      }
+      sections.push(recentLines.join('\n'));
+    }
+
+    // Section 4: Older matching & frequent logged foods
+    const itemMap = new Map();
     for (let mIdx = 0; mIdx < sortedMeals.length; mIdx++) {
       const meal = sortedMeals[mIdx];
+      const dk = getMealDateKey(meal);
       const mealNote = String(meal.transcript || '').trim().slice(0, 90);
       for (const it of (meal.items || [])) {
         const normName = String(it?.name || '').trim().toLowerCase();
@@ -178,32 +492,35 @@ export function buildMealHistoryContext({ meals = [], aiMemory = [], transcript 
             item: it,
             count: 1,
             recencyIdx: mIdx,
+            lastDateKey: dk,
             mealNote
           });
         }
       }
     }
 
-    const candidates = [...itemMap.values()]
-      .map((entry) => {
+    const candidates = [...itemMap.entries()]
+      .map(([normName, entry]) => {
         const hay = `${entry.item.name || ''} ${entry.mealNote || ''}`.toLowerCase();
-        const kwMatch = keywords.some((kw) => hay.includes(kw)) ? 100 : 0;
+        const kwMatch = keywords.some((kw) => hay.includes(kw));
+        if (recentItemNames.has(normName) && !kwMatch) return null;
         const freqScore = Math.min(entry.count, 10) * 3;
         const recencyScore = Math.max(0, 20 - entry.recencyIdx);
-        return { ...entry, score: kwMatch + freqScore + recencyScore };
+        return { ...entry, score: (kwMatch ? 100 : 0) + freqScore + recencyScore };
       })
+      .filter(Boolean)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 40);
+      .slice(0, 25);
 
     if (candidates.length > 0) {
       sections.push([
-        'RECENT & MATCHING LOGGED FOODS (reference values from user history — scale proportionally if portion differs):',
-        ...candidates.map(({ item, mealNote }) => {
-          const n = normalizeNutrients(item.nutrients);
+        'OLDER MATCHING & FREQUENT LOGGED FOODS (reference values from user history — scale proportionally if portion differs):',
+        ...candidates.map(({ item, lastDateKey, mealNote }) => {
           const portion = item.portionDescription ? `${item.portionDescription}, ` : '';
           const grams = Number(item.estimatedGrams) ? `${Math.round(item.estimatedGrams)}g` : 'portion';
+          const dateHint = lastDateKey ? ` [last: ${lastDateKey}]` : '';
           const noteHint = mealNote && /\d|label|carton|box|pack|brand|per\s*100/i.test(mealNote) ? ` [note: "${mealNote}"]` : '';
-          return `- ${item.name} (${portion}${grams}): ${Math.round(n.calories)} kcal | P ${n.protein}g, C ${n.carbs}g, F ${n.fat}g, Fib ${n.fiber}g, Na ${Math.round(n.sodium)}mg${noteHint}`;
+          return `- ${item.name} (${portion}${grams}): ${formatItemNutrientsCompact(item.nutrients)}${dateHint}${noteHint}`;
         })
       ].join('\n'));
     }
@@ -280,12 +597,14 @@ export async function analyzeMealWithGemini({
     });
   }
 
+  const todayKey = toLocalDateKey();
   const memoryBlock = useMemory
     ? buildMealHistoryContext({ meals, aiMemory, transcript })
     : '';
 
   const promptText = [
     'You are an expert registered dietitian and computer-vision nutrition analyzer.',
+    `Current local date: ${formatDateFull(todayKey)} (${todayKey}).`,
     `Analyze the meal shown in the ${frames.length ? `${frames.length} captured frame(s) (taken sequentially from the same meal scan — DO NOT double-count foods across multiple angles)` : 'user description'} and any attached spoken audio / text transcript.`,
     `Suggested meal slot hint: ${mealTypeHint}. User dietary pattern: ${patternLabel}.`,
     transcript ? `User text / speech transcript: "${transcript}"` : 'No text transcript provided; rely on attached audio and/or images.',
@@ -298,7 +617,7 @@ export async function analyzeMealWithGemini({
     '1. Identify each distinct food and beverage item with realistic gram weights and USDA/standard nutritional values for all 14 nutrients: calories (kcal), protein (g), carbs (g), fat (g), saturatedFat (g), fiber (g), sugars (g), sodium (mg), potassium (mg), calcium (mg), iron (mg), vitaminC (mg), vitaminD (mcg), vitaminB12 (mcg).',
     '2. If spoken audio is attached, transcribe key details into "transcribedAudio" and incorporate hidden ingredients mentioned by the user (cooking oils, butter, dressings, sauces, milk type, sweeteners).',
     ...(memoryBlock ? [
-      '3. If any food or beverage matches an entry in SAVED PRODUCT & LABEL MEMORY or RECENT & MATCHING LOGGED FOODS above, reuse those exact per-100g / per-100ml / per-serving nutritional values and scale proportionally to the user\'s current portion (e.g., 300ml vs 100ml). Explicitly state in "assumptions" when a remembered label or previous meal value was reused.',
+      '3. If the user references a previous meal or date (e.g., "yesterday", "18th December", "last Friday"), check MEALS FROM REFERENCED DATE(S) and RECENT LOGGED MEALS (LAST 7 DAYS) first; otherwise check SAVED PRODUCT & LABEL MEMORY and OLDER MATCHING & FREQUENT LOGGED FOODS. Reuse those exact nutritional values (all 14 nutrients) and scale proportionally if the portion differs. Explicitly state in "assumptions" when a past meal (including its date) or saved label was reused, or note clearly if no meal was found on a referenced date.',
       '4. List all explicit portion size, preparation, and cooking-oil/sauce assumptions clearly in "assumptions".',
       '5. Set "confidence" ("high", "medium", or "low") and briefly explain why in "confidenceReason".',
       '6. Only populate "learnedNotes" when the user shows a packaged nutrition label photo OR explicitly states brand/product nutrition values or personal standard portion weights/volumes (e.g., carton juice calories per 100ml). Normalize referencePortion cleanly (e.g., "100 ml", "100 g", or "1 slice (35g)"). Leave "learnedNotes" as [] for ordinary generic meals.'
@@ -351,12 +670,14 @@ export async function reanalyzeMealWithGemini({
     });
   }
 
+  const todayKey = toLocalDateKey();
   const memoryBlock = useMemory
     ? buildMealHistoryContext({ meals, aiMemory, transcript, correctiveNote })
     : '';
 
   const promptText = [
     'You are revising a previous meal nutrition analysis based on the user\'s corrective note.',
+    `Current local date: ${formatDateFull(todayKey)} (${todayKey}).`,
     `User dietary pattern: ${patternLabel}.`,
     transcript ? `Original transcript: "${transcript}"` : '',
     memoryBlock ? `\n${memoryBlock}\n` : '',
@@ -364,7 +685,7 @@ export async function reanalyzeMealWithGemini({
     `User corrective note: "${correctiveNote}"`,
     '',
     'Update the itemized foods, gram weights, all 14 nutrients, confidence, and explicit assumptions to reflect the user\'s correction accurately.',
-    'If the user matches a remembered food/label above, reuse its values and scale proportionally.',
+    'If the user references a previous meal or date (e.g., "yesterday", "18th December", "last Friday"), check MEALS FROM REFERENCED DATE(S) and RECENT LOGGED MEALS (LAST 7 DAYS) first; otherwise check SAVED PRODUCT & LABEL MEMORY and OLDER MATCHING & FREQUENT LOGGED FOODS. Reuse those exact values (all 14 nutrients) and scale proportionally, noting the date/source in "assumptions" (or stating clearly if no meal was found on a referenced date).',
     'Only populate "learnedNotes" when the corrective note or attached label gives reusable brand/product nutrition info or personal standard portion weights/volumes; otherwise return [].'
   ]
     .filter(Boolean)

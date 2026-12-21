@@ -167,7 +167,7 @@ export class SettingsView {
 
           <div style="border-top: 1px solid var(--border); padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px;">
             <label class="switch-row">
-              <span class="small"><strong>AI Meal &amp; Label Memory</strong> — reuse past meals &amp; saved carton labels during Gemini scans (syncs via GitHub)</span>
+              <span class="small"><strong>AI Meal &amp; Label Memory</strong> — reuse past meals (including by date, e.g. "yesterday" or "18 Dec") &amp; saved carton labels during Gemini scans (syncs via GitHub)</span>
               <input id="set-ai-memory-enabled" type="checkbox" class="switch-input" ${settings.aiMemoryEnabled !== false ? 'checked' : ''}>
             </label>
             <details id="ai-memory-details" ${this.aiMemoryOpen ? 'open' : ''}>
