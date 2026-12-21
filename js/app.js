@@ -173,9 +173,29 @@ class NutriLensApp {
   }
 
   registerServiceWorker() {
-    if ('serviceWorker' in navigator && window.isSecureContext) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      const inActiveLogFlow =
+        this.activeView === 'log' &&
+        Boolean(this.views.log?.reviewDraft || this.views.log?.media?.isRecording);
+      if (inActiveLogFlow) return;
+      reloading = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
   }
 
   applyTheme(mode = 'system') {
