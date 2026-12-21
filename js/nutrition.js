@@ -289,6 +289,99 @@ export function computeWeightEstimates(meals = [], weighIns = [], profile) {
   };
 }
 
+export function computeLoggedDayAverages(meals = [], profile, windowKey = 'all', { excludeToday = true } = {}) {
+  const dayMap = aggregateByDay(meals, profile);
+  const todayKey = toLocalDateKey();
+
+  const daysBackMap = { '7d': 7, '30d': 30, '90d': 90 };
+  const daysBack = daysBackMap[windowKey] || null;
+  const cutoff = daysBack ? addDays(todayKey, excludeToday ? -daysBack : -(daysBack - 1)) : null;
+
+  const filtered = Array.from(dayMap.values()).filter((d) => {
+    if (!d.meals || d.meals.length === 0) return false;
+    if (excludeToday ? d.dateKey >= todayKey : d.dateKey > todayKey) return false;
+    if (cutoff && d.dateKey < cutoff) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    return {
+      loggedDays: 0,
+      calories: null,
+      protein: null,
+      carbs: null,
+      fat: null,
+      proteinPct: null,
+      carbsPct: null,
+      fatPct: null
+    };
+  }
+
+  let calSum = 0;
+  let pSum = 0;
+  let cSum = 0;
+  let fSum = 0;
+  for (const d of filtered) {
+    calSum += d.totals.calories || 0;
+    pSum += d.totals.protein || 0;
+    cSum += d.totals.carbs || 0;
+    fSum += d.totals.fat || 0;
+  }
+
+  const count = filtered.length;
+  const protein = roundTo(pSum / count, 1);
+  const carbs = roundTo(cSum / count, 1);
+  const fat = roundTo(fSum / count, 1);
+  const macroKcal = protein * 4 + carbs * 4 + fat * 9;
+
+  return {
+    loggedDays: count,
+    calories: Math.round(calSum / count),
+    protein,
+    carbs,
+    fat,
+    proteinPct: macroKcal > 0 ? Math.round(((protein * 4) / macroKcal) * 100) : 0,
+    carbsPct: macroKcal > 0 ? Math.round(((carbs * 4) / macroKcal) * 100) : 0,
+    fatPct: macroKcal > 0 ? Math.round(((fat * 9) / macroKcal) * 100) : 0
+  };
+}
+
+export function buildActualWeightSeries(weighIns = [], windowKey = 'all') {
+  const todayKey = toLocalDateKey();
+  const daysBackMap = { '7d': 6, '30d': 29, '90d': 89 };
+  const daysBack = daysBackMap[windowKey] ?? null;
+  const cutoff = daysBack !== null ? addDays(todayKey, -daysBack) : null;
+
+  // Deduplicate by dateKey, keeping the latest entry by timestamp
+  const byDate = new Map();
+  for (const w of weighIns || []) {
+    if (!w || !w.dateKey) continue;
+    const kg = Number(w.weightKg);
+    if (!Number.isFinite(kg) || kg <= 0) continue;
+    const prev = byDate.get(w.dateKey);
+    if (!prev || (Number(w.timestamp) || 0) >= (Number(prev.timestamp) || 0)) {
+      byDate.set(w.dateKey, w);
+    }
+  }
+
+  const points = Array.from(byDate.values())
+    .filter((w) => (!cutoff || w.dateKey >= cutoff) && w.dateKey <= todayKey)
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+    .map((w) => ({
+      dateKey: w.dateKey,
+      label: w.dateKey.slice(5),
+      weightKg: roundTo(Number(w.weightKg), 2),
+      note: w.note || ''
+    }));
+
+  const count = points.length;
+  const firstKg = count > 0 ? points[0].weightKg : null;
+  const latestKg = count > 0 ? points[count - 1].weightKg : null;
+  const deltaKg = count >= 2 ? roundTo(latestKg - firstKg, 2) : null;
+
+  return { points, count, firstKg, latestKg, deltaKg };
+}
+
 export function getAlertId(kind, key) {
   return `${kind}:${key}`;
 }

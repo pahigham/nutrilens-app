@@ -35,6 +35,17 @@ export class TrendsChartsManager {
     this.instances.clear();
   }
 
+  destroy(key) {
+    if (this.instances.has(key)) {
+      try {
+        this.instances.get(key).destroy();
+      } catch {
+        // Ignore
+      }
+      this.instances.delete(key);
+    }
+  }
+
   renderChart(key, canvas, config) {
     if (!canvas || typeof window.Chart === 'undefined') return false;
     if (this.instances.has(key)) {
@@ -51,45 +62,60 @@ export class TrendsChartsManager {
     return true;
   }
 
-  renderCaloriesChart(canvas, series, targets, tdee) {
+  renderCaloriesChart(canvas, series, targets, tdee, avgCalories = null, avgWindowLabel = '') {
     const c = getThemeTokens();
     const labels = series.map((p) => p.label);
     const values = series.map((p) => Math.round(p.totals.calories || 0));
+
+    const datasets = [
+      {
+        label: 'Intake (kcal)',
+        data: values,
+        backgroundColor: c.primary,
+        borderRadius: 6,
+        order: 3
+      },
+      {
+        type: 'line',
+        label: `TDEE (${tdee})`,
+        data: labels.map(() => tdee),
+        borderColor: c.warning,
+        borderDash: [6, 4],
+        borderWidth: 2,
+        pointRadius: 0,
+        fill: false,
+        order: 2
+      },
+      {
+        type: 'line',
+        label: `Goal (${targets.calories})`,
+        data: labels.map(() => targets.calories),
+        borderColor: c.info,
+        borderWidth: 1.8,
+        pointRadius: 0,
+        fill: false,
+        order: 1
+      }
+    ];
+
+    if (avgCalories !== null && Number.isFinite(avgCalories)) {
+      datasets.push({
+        type: 'line',
+        label: `Avg Intake (${avgCalories} kcal${avgWindowLabel ? ` • ${avgWindowLabel}` : ''})`,
+        data: labels.map(() => avgCalories),
+        borderColor: c.fat,
+        borderWidth: 2.4,
+        pointRadius: 0,
+        fill: false,
+        order: 0
+      });
+    }
 
     return this.renderChart('calories', canvas, {
       type: 'bar',
       data: {
         labels,
-        datasets: [
-          {
-            label: 'Intake (kcal)',
-            data: values,
-            backgroundColor: c.primary,
-            borderRadius: 6,
-            order: 2
-          },
-          {
-            type: 'line',
-            label: `TDEE (${tdee})`,
-            data: labels.map(() => tdee),
-            borderColor: c.warning,
-            borderDash: [6, 4],
-            borderWidth: 2,
-            pointRadius: 0,
-            fill: false,
-            order: 1
-          },
-          {
-            type: 'line',
-            label: `Goal (${targets.calories})`,
-            data: labels.map(() => targets.calories),
-            borderColor: c.info,
-            borderWidth: 1.8,
-            pointRadius: 0,
-            fill: false,
-            order: 0
-          }
-        ]
+        datasets
       },
       options: {
         responsive: true,
@@ -149,7 +175,7 @@ export class TrendsChartsManager {
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { labels: { color: c.muted, boxWidth: 12, font: { size: 11 } } }
+          legend: { display: false }
         },
         scales: {
           x: { stacked: true, ticks: { color: c.muted, maxRotation: 0, autoSkip: true }, grid: { display: false } },
@@ -212,10 +238,10 @@ export class TrendsChartsManager {
     });
   }
 
-  renderWeightChart(canvas, weightEstimate, unitSystem = 'metric') {
+  renderWeightChart(canvas, weightSeries, unitSystem = 'metric') {
     const c = getThemeTokens();
-    const series = weightEstimate?.series || [];
-    const labels = series.map((p) => p.label);
+    const points = weightSeries?.points || [];
+    const labels = points.map((p) => p.label);
     const conv = (kg) => (kg === null || kg === undefined ? null : roundTo(unitSystem === 'imperial' ? kgToLbs(kg) : kg, 1));
     const unit = unitSystem === 'imperial' ? 'lbs' : 'kg';
 
@@ -225,24 +251,16 @@ export class TrendsChartsManager {
         labels,
         datasets: [
           {
-            label: `Predicted (${unit})`,
-            data: series.map((p) => conv(p.predictedKg)),
+            label: `Logged Weight (${unit})`,
+            data: points.map((p) => conv(p.weightKg)),
             borderColor: c.primary,
-            borderWidth: 2.2,
+            backgroundColor: 'rgba(15, 118, 110, 0.12)',
+            borderWidth: 2.5,
             tension: 0.2,
-            pointRadius: 0,
-            fill: false
-          },
-          {
-            label: `Scale Weigh-In (${unit})`,
-            data: series.map((p) => conv(p.actualKg)),
-            borderColor: c.fat,
-            backgroundColor: c.fat,
-            borderWidth: 2,
-            spanGaps: true,
             pointRadius: 5,
             pointHoverRadius: 7,
-            fill: false
+            pointBackgroundColor: c.primary,
+            fill: true
           }
         ]
       },
@@ -255,7 +273,7 @@ export class TrendsChartsManager {
         },
         scales: {
           x: { ticks: { color: c.muted, maxRotation: 0, autoSkip: true }, grid: { display: false } },
-          y: { ticks: { color: c.muted }, grid: { color: c.border } }
+          y: { beginAtZero: false, ticks: { color: c.muted }, grid: { color: c.border } }
         }
       }
     });

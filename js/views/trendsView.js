@@ -1,12 +1,20 @@
 import { TrendsChartsManager } from '../charts.js';
 import { NUTRIENT_MAP } from '../constants.js';
 import {
+  buildActualWeightSeries,
   buildTimeSeries,
   calculateTDEE,
-  computeWeightEstimates,
+  computeLoggedDayAverages,
   getEffectiveTargets
 } from '../nutrition.js';
-import { escapeHtml, formatDateShort, formatWeight, roundTo } from '../utils.js';
+import { escapeHtml, formatDateShort, formatWeight, kgToLbs, roundTo } from '../utils.js';
+
+const PERIOD_OPTIONS = [
+  { id: '7d', label: 'Last Week' },
+  { id: '30d', label: 'Last Month' },
+  { id: '90d', label: 'Last 3 Months' },
+  { id: 'all', label: 'All' }
+];
 
 const MICRO_OPTIONS = [
   'fiber',
@@ -19,6 +27,20 @@ const MICRO_OPTIONS = [
   'vitaminB12'
 ];
 
+function getPeriodLabel(id) {
+  return PERIOD_OPTIONS.find((o) => o.id === id)?.label || 'All';
+}
+
+function renderPeriodChips(attrName, activeId) {
+  return `
+    <div class="chip-row" style="margin-bottom: 10px;">
+      ${PERIOD_OPTIONS.map((opt) => `
+        <button type="button" class="chip ${activeId === opt.id ? 'active' : ''}" ${attrName}="${opt.id}">${opt.label}</button>
+      `).join('')}
+    </div>
+  `;
+}
+
 export class TrendsView {
   constructor(container, ctx) {
     this.container = container;
@@ -27,6 +49,9 @@ export class TrendsView {
     this.granularity = 'daily'; // 'daily' | 'weekly' | 'monthly'
     this.macroMode = 'grams'; // 'grams' | 'percent'
     this.selectedMicro = 'fiber';
+    this.weightWindow = 'all';
+    this.caloriesWindow = 'all';
+    this.macrosWindow = 'all';
   }
 
   render() {
@@ -35,26 +60,23 @@ export class TrendsView {
     const tdee = calculateTDEE(profile);
     const targets = getEffectiveTargets(profile);
     const series = buildTimeSeries(meals, profile, this.granularity);
-    const weightEst = computeWeightEstimates(meals, weighIns, profile);
+    const weightSeries = buildActualWeightSeries(weighIns, this.weightWindow);
+    const calAvg = computeLoggedDayAverages(meals, profile, this.caloriesWindow, { excludeToday: true });
+    const macroAvg = computeLoggedDayAverages(meals, profile, this.macrosWindow, { excludeToday: true });
     const unitSystem = profile.unitSystem || 'metric';
     const chartLibReady = typeof window.Chart !== 'undefined';
 
-    const formatDelta = (win) => {
-      const sign = win.estimatedDeltaKg > 0 ? '+' : '';
-      const primary =
-        unitSystem === 'imperial'
-          ? `${win.estimatedDeltaLbs > 0 ? '+' : ''}${win.estimatedDeltaLbs} lbs`
-          : `${sign}${win.estimatedDeltaKg} kg`;
-      const secondary =
-        unitSystem === 'imperial'
-          ? `(${sign}${win.estimatedDeltaKg} kg)`
-          : `(${win.estimatedDeltaLbs > 0 ? '+' : ''}${win.estimatedDeltaLbs} lbs)`;
-      return { primary, secondary };
-    };
+    const weightWinLabel = getPeriodLabel(this.weightWindow);
+    const calWinLabel = getPeriodLabel(this.caloriesWindow);
+    const macroWinLabel = getPeriodLabel(this.macrosWindow);
 
-    const w7 = weightEst.windows['7d'];
-    const w30 = weightEst.windows['30d'];
-    const wAll = weightEst.windows.all;
+    const formatWeightChange = (deltaKg) => {
+      if (deltaKg === null || deltaKg === undefined) return '—';
+      const val = unitSystem === 'imperial' ? roundTo(kgToLbs(deltaKg), 1) : roundTo(deltaKg, 1);
+      const unit = unitSystem === 'imperial' ? 'lbs' : 'kg';
+      const sign = val > 0 ? '+' : '';
+      return `${sign}${val} ${unit}`;
+    };
 
     // Average of selected micronutrient across logged buckets
     const loggedBuckets = series.filter((p) => p.loggedDays > 0);
@@ -80,49 +102,38 @@ export class TrendsView {
         </div>
       </div>
 
-      <!-- Weight Loss / Gain Estimator -->
+      <!-- Logged Scale Weight -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Weight Change Estimator</h2>
-            <p class="card-subtitle">Energy balance (Intake − ${tdee} kcal TDEE) at 7,700 kcal/kg (3,500 kcal/lb)</p>
+            <h2 class="card-title">Logged Weight</h2>
+            <p class="card-subtitle">Actual scale weigh-ins logged over time</p>
           </div>
           <button type="button" id="btn-trends-weigh-in" class="btn btn-sm btn-primary">⚖️ Log Weigh-In</button>
         </div>
 
-        <div class="estimate-grid">
-          ${[
-            { title: '7-Day Window', win: w7 },
-            { title: '30-Day Window', win: w30 },
-            { title: 'All-Time', win: wAll }
-          ].map(({ title, win }) => {
-            const d = formatDelta(win);
-            const balSign = win.cumulativeBalanceKcal > 0 ? '+' : '';
-            return `
-              <div class="estimate-tile">
-                <div class="small muted">${title}</div>
-                <div class="num" style="font-size: 1.15rem; font-weight: 800; margin: 2px 0;">
-                  ${d.primary} <span class="small muted" style="font-weight: 500;">${d.secondary}</span>
-                </div>
-                <div class="small muted num">${balSign}${win.cumulativeBalanceKcal.toLocaleString()} kcal • ${win.loggedDays} logged day(s)</div>
-              </div>
-            `;
-          }).join('')}
-        </div>
+        ${renderPeriodChips('data-weight-win', this.weightWindow)}
 
-        <div class="card-muted" style="margin-top: 10px;">
-          <div class="date-bar small">
-            <span>Predicted Current Weight: <strong class="num">${formatWeight(weightEst.latestPredictedKg, unitSystem)}</strong></span>
-            <span>Latest Scale: <strong class="num">${weightEst.latestActualKg !== null ? formatWeight(weightEst.latestActualKg, unitSystem) : 'None yet'}</strong></span>
+        ${weightSeries.count === 0 ? `
+          <div class="card-muted small muted">
+            No weigh-ins logged in ${escapeHtml(weightWinLabel)}. Tap <strong>Log Weigh-In</strong> to record your scale weight.
           </div>
-        </div>
-
-        ${!chartLibReady ? `
-          <div class="card-muted small" style="margin-top:10px;">Chart.js is unavailable offline right now. Connect once to cache charts.</div>
         ` : `
-          <div class="chart-box" style="margin-top: 12px;">
-            <canvas id="chart-weight"></canvas>
+          <div class="card-muted">
+            <div class="date-bar small">
+              <span>Latest: <strong class="num">${formatWeight(weightSeries.latestKg, unitSystem)}</strong></span>
+              <span>Change: <strong class="num">${formatWeightChange(weightSeries.deltaKg)}</strong></span>
+              <span>Entries: <strong class="num">${weightSeries.count}</strong></span>
+            </div>
           </div>
+
+          ${!chartLibReady ? `
+            <div class="card-muted small" style="margin-top:10px;">Chart.js is unavailable offline right now. Connect once to cache charts.</div>
+          ` : `
+            <div class="chart-box" style="margin-top: 12px;">
+              <canvas id="chart-weight"></canvas>
+            </div>
+          `}
         `}
 
         ${weighIns.length > 0 ? `
@@ -143,24 +154,61 @@ export class TrendsView {
         ` : ''}
       </div>
 
-      <!-- Calories vs TDEE Chart -->
+      <!-- Calories vs Total Daily Energy Expenditure (TDEE) Chart -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Calories vs. TDEE</h3>
-            <p class="card-subtitle">${this.granularity === 'daily' ? 'Daily totals' : 'Average intake per logged day'}</p>
+            <h3 class="card-title">Calories vs. Total Daily Energy Expenditure (TDEE)</h3>
+            <p class="card-subtitle">
+              ${this.granularity === 'daily' ? 'Daily totals' : 'Average per logged day'} •
+              ${calAvg.loggedDays > 0
+                ? `Avg: <strong class="num">${calAvg.calories} kcal</strong> (${escapeHtml(calWinLabel)}, ${calAvg.loggedDays} completed day${calAvg.loggedDays === 1 ? '' : 's'}, excl. today)`
+                : `No completed days in ${escapeHtml(calWinLabel)} (today excluded)`}
+            </p>
           </div>
         </div>
+        ${renderPeriodChips('data-cal-win', this.caloriesWindow)}
         ${chartLibReady ? `<div class="chart-box"><canvas id="chart-calories"></canvas></div>` : ''}
       </div>
 
       <!-- Macro Split Chart -->
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Macronutrient Split</h3>
+          <div>
+            <h3 class="card-title">Macronutrient Split</h3>
+            <p class="card-subtitle">
+              ${macroAvg.loggedDays > 0
+                ? `Averages across ${macroAvg.loggedDays} completed day${macroAvg.loggedDays === 1 ? '' : 's'} (${escapeHtml(macroWinLabel)}, excl. today)`
+                : `No completed days in ${escapeHtml(macroWinLabel)} (today excluded)`}
+            </p>
+          </div>
           <div class="chip-row">
             <button type="button" class="chip ${this.macroMode === 'grams' ? 'active' : ''}" data-macro-mode="grams">Grams</button>
             <button type="button" class="chip ${this.macroMode === 'percent' ? 'active' : ''}" data-macro-mode="percent">% kcal</button>
+          </div>
+        </div>
+        ${renderPeriodChips('data-macro-win', this.macrosWindow)}
+        <div class="macro-legend-row" aria-label="Macronutrient legend and averages">
+          <div class="macro-legend-item">
+            <div class="macro-legend-head">
+              <span class="macro-legend-swatch" style="background: var(--accent-protein);"></span>
+              <span>${this.macroMode === 'percent' ? 'Protein %' : 'Protein (g)'}</span>
+            </div>
+            <div class="macro-legend-avg num">${macroAvg.loggedDays > 0 ? `Avg: ${macroAvg.protein}g` : 'Avg: —'}</div>
+          </div>
+          <div class="macro-legend-item">
+            <div class="macro-legend-head">
+              <span class="macro-legend-swatch" style="background: var(--accent-carbs);"></span>
+              <span>${this.macroMode === 'percent' ? 'Carbs %' : 'Carbs (g)'}</span>
+            </div>
+            <div class="macro-legend-avg num">${macroAvg.loggedDays > 0 ? `Avg: ${macroAvg.carbs}g` : 'Avg: —'}</div>
+          </div>
+          <div class="macro-legend-item">
+            <div class="macro-legend-head">
+              <span class="macro-legend-swatch" style="background: var(--accent-fat);"></span>
+              <span>${this.macroMode === 'percent' ? 'Fat %' : 'Fat (g)'}</span>
+            </div>
+            <div class="macro-legend-avg num">${macroAvg.loggedDays > 0 ? `Avg: ${macroAvg.fat}g` : 'Avg: —'}</div>
           </div>
         </div>
         ${chartLibReady ? `<div class="chart-box"><canvas id="chart-macros"></canvas></div>` : ''}
@@ -187,8 +235,19 @@ export class TrendsView {
     this.bindEvents();
 
     if (chartLibReady) {
-      this.charts.renderWeightChart(this.container.querySelector('#chart-weight'), weightEst, unitSystem);
-      this.charts.renderCaloriesChart(this.container.querySelector('#chart-calories'), series, targets, tdee);
+      if (weightSeries.count > 0) {
+        this.charts.renderWeightChart(this.container.querySelector('#chart-weight'), weightSeries, unitSystem);
+      } else {
+        this.charts.destroy('weight');
+      }
+      this.charts.renderCaloriesChart(
+        this.container.querySelector('#chart-calories'),
+        series,
+        targets,
+        tdee,
+        calAvg.calories,
+        calWinLabel
+      );
       this.charts.renderMacroSplitChart(this.container.querySelector('#chart-macros'), series, this.macroMode);
       this.charts.renderMicroChart(this.container.querySelector('#chart-micro'), series, targets, this.selectedMicro);
     }
@@ -198,6 +257,27 @@ export class TrendsView {
     this.container.querySelectorAll('[data-gran]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.granularity = btn.getAttribute('data-gran');
+        this.render();
+      });
+    });
+
+    this.container.querySelectorAll('[data-weight-win]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.weightWindow = btn.getAttribute('data-weight-win');
+        this.render();
+      });
+    });
+
+    this.container.querySelectorAll('[data-cal-win]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.caloriesWindow = btn.getAttribute('data-cal-win');
+        this.render();
+      });
+    });
+
+    this.container.querySelectorAll('[data-macro-win]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.macrosWindow = btn.getAttribute('data-macro-win');
         this.render();
       });
     });

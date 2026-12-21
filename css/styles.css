@@ -1489,3 +1489,42 @@ code {
   padding: 1px 5px;
   border-radius: 5px;
 }
+
+/* Macronutrient Split Legend with Gram Averages */
+.macro-legend-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin-bottom: 10px;
+}
+
+.macro-legend-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.macro-legend-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.macro-legend-swatch {
+  width: 12px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.macro-legend-avg {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text);
+}
