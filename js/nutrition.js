@@ -139,13 +139,33 @@ export function aggregateByDay(meals = [], profile = null) {
   return map;
 }
 
-export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
+function dateKeyToNoonMs(dateKey) {
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0).getTime();
+}
+
+export function buildTimeSeries(meals = [], profile, granularity = 'daily', windowKey = 'all') {
   const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
+  const loggedDates = Array.from(dayMap.entries())
+    .filter(([, entry]) => entry.meals.length > 0)
+    .map(([dk]) => dk)
+    .sort();
+  const earliestKey = loggedDates[0] || null;
+  const msPerDay = 86400000;
 
   if (granularity === 'daily') {
+    let totalDays = 14;
+    if (windowKey === '7d') totalDays = 7;
+    else if (windowKey === '30d') totalDays = 30;
+    else if (windowKey === '90d') totalDays = 90;
+    else if (earliestKey) {
+      const diffDays = Math.round((dateKeyToNoonMs(todayKey) - dateKeyToNoonMs(earliestKey)) / msPerDay);
+      totalDays = Math.max(7, Math.min(365, diffDays + 1));
+    }
+
     const points = [];
-    for (let i = 13; i >= 0; i--) {
+    for (let i = totalDays - 1; i >= 0; i--) {
       const dk = addDays(todayKey, -i);
       const entry = dayMap.get(dk);
       points.push({
@@ -160,8 +180,18 @@ export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
 
   if (granularity === 'weekly') {
     const thisWeek = getWeekStartKey(todayKey);
+    let totalWeeks = 12;
+    if (windowKey === '7d') totalWeeks = 2;
+    else if (windowKey === '30d') totalWeeks = 5;
+    else if (windowKey === '90d') totalWeeks = 13;
+    else if (earliestKey) {
+      const earliestWeek = getWeekStartKey(earliestKey);
+      const diffWeeks = Math.round((dateKeyToNoonMs(thisWeek) - dateKeyToNoonMs(earliestWeek)) / (7 * msPerDay));
+      totalWeeks = Math.max(4, Math.min(52, diffWeeks + 1));
+    }
+
     const points = [];
-    for (let w = 11; w >= 0; w--) {
+    for (let w = totalWeeks - 1; w >= 0; w--) {
       const startKey = addDays(thisWeek, -w * 7);
       const dayTotals = [];
       for (let d = 0; d < 7; d++) {
@@ -181,10 +211,20 @@ export function buildTimeSeries(meals = [], profile, granularity = 'daily') {
     return points;
   }
 
-  // Monthly (12m)
+  // Monthly
   const now = new Date();
+  let totalMonths = 12;
+  if (windowKey === '7d') totalMonths = 2;
+  else if (windowKey === '30d') totalMonths = 2;
+  else if (windowKey === '90d') totalMonths = 3;
+  else if (earliestKey) {
+    const [ey, em] = earliestKey.split('-').map(Number);
+    const diffMonths = (now.getFullYear() - ey) * 12 + (now.getMonth() + 1 - em);
+    totalMonths = Math.max(3, Math.min(24, diffMonths + 1));
+  }
+
   const monthBuckets = [];
-  for (let m = 11; m >= 0; m--) {
+  for (let m = totalMonths - 1; m >= 0; m--) {
     const d = new Date(now.getFullYear(), now.getMonth() - m, 1, 12, 0, 0);
     const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const label = d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
@@ -305,6 +345,8 @@ export function computeLoggedDayAverages(meals = [], profile, windowKey = 'all',
   });
 
   if (filtered.length === 0) {
+    const emptyAverages = {};
+    for (const n of NUTRIENTS) emptyAverages[n.key] = null;
     return {
       loggedDays: 0,
       calories: null,
@@ -313,36 +355,33 @@ export function computeLoggedDayAverages(meals = [], profile, windowKey = 'all',
       fat: null,
       proteinPct: null,
       carbsPct: null,
-      fatPct: null
+      fatPct: null,
+      averages: emptyAverages
     };
   }
 
-  let calSum = 0;
-  let pSum = 0;
-  let cSum = 0;
-  let fSum = 0;
-  for (const d of filtered) {
-    calSum += d.totals.calories || 0;
-    pSum += d.totals.protein || 0;
-    cSum += d.totals.carbs || 0;
-    fSum += d.totals.fat || 0;
+  const count = filtered.length;
+  const averages = {};
+  for (const n of NUTRIENTS) {
+    const sum = filtered.reduce((acc, d) => acc + (d.totals[n.key] || 0), 0);
+    averages[n.key] = roundTo(sum / count, n.decimals);
   }
 
-  const count = filtered.length;
-  const protein = roundTo(pSum / count, 1);
-  const carbs = roundTo(cSum / count, 1);
-  const fat = roundTo(fSum / count, 1);
+  const protein = averages.protein;
+  const carbs = averages.carbs;
+  const fat = averages.fat;
   const macroKcal = protein * 4 + carbs * 4 + fat * 9;
 
   return {
     loggedDays: count,
-    calories: Math.round(calSum / count),
+    calories: Math.round(averages.calories),
     protein,
     carbs,
     fat,
     proteinPct: macroKcal > 0 ? Math.round(((protein * 4) / macroKcal) * 100) : 0,
     carbsPct: macroKcal > 0 ? Math.round(((carbs * 4) / macroKcal) * 100) : 0,
-    fatPct: macroKcal > 0 ? Math.round(((fat * 9) / macroKcal) * 100) : 0
+    fatPct: macroKcal > 0 ? Math.round(((fat * 9) / macroKcal) * 100) : 0,
+    averages
   };
 }
 

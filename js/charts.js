@@ -62,60 +62,45 @@ export class TrendsChartsManager {
     return true;
   }
 
-  renderCaloriesChart(canvas, series, targets, tdee, avgCalories = null, avgWindowLabel = '') {
+  renderCaloriesChart(canvas, series, targets, tdee) {
     const c = getThemeTokens();
     const labels = series.map((p) => p.label);
     const values = series.map((p) => Math.round(p.totals.calories || 0));
-
-    const datasets = [
-      {
-        label: 'Intake (kcal)',
-        data: values,
-        backgroundColor: c.primary,
-        borderRadius: 6,
-        order: 3
-      },
-      {
-        type: 'line',
-        label: `TDEE (${tdee})`,
-        data: labels.map(() => tdee),
-        borderColor: c.warning,
-        borderDash: [6, 4],
-        borderWidth: 2,
-        pointRadius: 0,
-        fill: false,
-        order: 2
-      },
-      {
-        type: 'line',
-        label: `Goal (${targets.calories})`,
-        data: labels.map(() => targets.calories),
-        borderColor: c.info,
-        borderWidth: 1.8,
-        pointRadius: 0,
-        fill: false,
-        order: 1
-      }
-    ];
-
-    if (avgCalories !== null && Number.isFinite(avgCalories)) {
-      datasets.push({
-        type: 'line',
-        label: `Avg Intake (${avgCalories} kcal${avgWindowLabel ? ` • ${avgWindowLabel}` : ''})`,
-        data: labels.map(() => avgCalories),
-        borderColor: c.fat,
-        borderWidth: 2.4,
-        pointRadius: 0,
-        fill: false,
-        order: 0
-      });
-    }
+    const ptRadius = labels.length > 35 ? 1.5 : 3;
 
     return this.renderChart('calories', canvas, {
-      type: 'bar',
+      type: 'line',
       data: {
         labels,
-        datasets
+        datasets: [
+          {
+            label: 'Calories (kcal)',
+            data: values,
+            borderColor: c.primary,
+            backgroundColor: 'rgba(15, 118, 110, 0.14)',
+            fill: true,
+            tension: 0.25,
+            pointRadius: ptRadius
+          },
+          {
+            label: `Goal (${targets.calories} kcal)`,
+            data: labels.map(() => targets.calories),
+            borderColor: c.muted,
+            borderDash: [5, 5],
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false
+          },
+          {
+            label: `TDEE (${tdee} kcal)`,
+            data: labels.map(() => tdee),
+            borderColor: c.warning,
+            borderDash: [6, 4],
+            borderWidth: 1.8,
+            pointRadius: 0,
+            fill: false
+          }
+        ]
       },
       options: {
         responsive: true,
@@ -132,42 +117,44 @@ export class TrendsChartsManager {
     });
   }
 
-  renderMacroSplitChart(canvas, series, mode = 'grams') {
+  renderMacroSplitChart(canvas, series, targets, metricKey = 'protein') {
     const c = getThemeTokens();
+    const meta = NUTRIENT_MAP[metricKey] || NUTRIENT_MAP.protein;
+    const targetVal = targets[metricKey] || 0;
     const labels = series.map((p) => p.label);
+    const values = series.map((p) => roundTo(p.totals[metricKey] || 0, meta.decimals));
+    const ptRadius = labels.length > 35 ? 1.5 : 3;
 
-    const pData = [];
-    const cData = [];
-    const fData = [];
-
-    for (const pt of series) {
-      const p = pt.totals.protein || 0;
-      const cb = pt.totals.carbs || 0;
-      const f = pt.totals.fat || 0;
-      if (mode === 'percent') {
-        const totalKcal = p * 4 + cb * 4 + f * 9;
-        if (totalKcal > 0) {
-          pData.push(roundTo(((p * 4) / totalKcal) * 100, 1));
-          cData.push(roundTo(((cb * 4) / totalKcal) * 100, 1));
-          fData.push(roundTo(((f * 9) / totalKcal) * 100, 1));
-        } else {
-          pData.push(0); cData.push(0); fData.push(0);
-        }
-      } else {
-        pData.push(roundTo(p, 1));
-        cData.push(roundTo(cb, 1));
-        fData.push(roundTo(f, 1));
-      }
-    }
+    const palettes = {
+      protein: { stroke: c.protein, fill: 'rgba(79, 70, 229, 0.14)' },
+      carbs: { stroke: c.carbs, fill: 'rgba(217, 119, 6, 0.14)' },
+      fat: { stroke: c.fat, fill: 'rgba(225, 29, 72, 0.14)' }
+    };
+    const palette = palettes[metricKey] || palettes.protein;
 
     return this.renderChart('macros', canvas, {
-      type: 'bar',
+      type: 'line',
       data: {
         labels,
         datasets: [
-          { label: mode === 'percent' ? 'Protein %' : 'Protein (g)', data: pData, backgroundColor: c.protein, borderRadius: 3 },
-          { label: mode === 'percent' ? 'Carbs %' : 'Carbs (g)', data: cData, backgroundColor: c.carbs, borderRadius: 3 },
-          { label: mode === 'percent' ? 'Fat %' : 'Fat (g)', data: fData, backgroundColor: c.fat, borderRadius: 3 }
+          {
+            label: `${meta.label} (${meta.unit})`,
+            data: values,
+            borderColor: palette.stroke,
+            backgroundColor: palette.fill,
+            fill: true,
+            tension: 0.25,
+            pointRadius: ptRadius
+          },
+          {
+            label: `Target (${targetVal} ${meta.unit})`,
+            data: labels.map(() => targetVal),
+            borderColor: c.muted,
+            borderDash: [5, 5],
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false
+          }
         ]
       },
       options: {
@@ -175,17 +162,11 @@ export class TrendsChartsManager {
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          legend: { display: false }
+          legend: { labels: { color: c.muted, boxWidth: 12, font: { size: 11 } } }
         },
         scales: {
-          x: { stacked: true, ticks: { color: c.muted, maxRotation: 0, autoSkip: true }, grid: { display: false } },
-          y: {
-            stacked: true,
-            beginAtZero: true,
-            max: mode === 'percent' ? 100 : undefined,
-            ticks: { color: c.muted },
-            grid: { color: c.border }
-          }
+          x: { ticks: { color: c.muted, maxRotation: 0, autoSkip: true }, grid: { display: false } },
+          y: { beginAtZero: true, ticks: { color: c.muted }, grid: { color: c.border } }
         }
       }
     });
@@ -197,6 +178,7 @@ export class TrendsChartsManager {
     const targetVal = targets[metricKey] || 0;
     const labels = series.map((p) => p.label);
     const values = series.map((p) => roundTo(p.totals[metricKey] || 0, meta.decimals));
+    const ptRadius = labels.length > 35 ? 1.5 : 3;
 
     return this.renderChart('micro', canvas, {
       type: 'line',
@@ -210,7 +192,7 @@ export class TrendsChartsManager {
             backgroundColor: meta.isLimit ? 'rgba(220,38,38,0.12)' : 'rgba(5,150,105,0.14)',
             fill: true,
             tension: 0.25,
-            pointRadius: 3
+            pointRadius: ptRadius
           },
           {
             label: `${meta.isLimit ? 'Limit' : 'Target'} (${targetVal} ${meta.unit})`,
