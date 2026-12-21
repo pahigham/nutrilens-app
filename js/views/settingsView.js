@@ -45,6 +45,10 @@ export class SettingsView {
     this.cloudError = '';
     this.refreshingModels = false;
     this.aiMemoryOpen = false;
+    this.localHistoryOpen = false;
+    this.localShowAll = false;
+    this.cloudHistoryOpen = false;
+    this.cloudShowAll = false;
     this.folderStatus = { supported: isFileSystemAccessSupported(), linked: false, permission: 'none', name: '' };
   }
 
@@ -494,30 +498,50 @@ export class SettingsView {
     if (!this.localBackups.length) {
       return `<div class="card-muted small muted">No backups on this device yet. Your first meal or profile edit automatically creates a backup after 30 seconds.</div>`;
     }
+    const renderRow = (b) => {
+      const range = b.dateRangeStart ? `${b.dateRangeStart} → ${b.dateRangeEnd}` : 'Empty';
+      const label = this.formatBackupTriggerLabel(b.trigger);
+      return `
+        <div class="backup-row">
+          <div class="backup-row-top">
+            <div>
+              <strong>${escapeHtml(formatDateTimeShort(b.createdAt))}</strong>
+              <span class="badge badge-info" style="margin-left: 6px;">${escapeHtml(label)}</span>
+              <div class="small muted num">${b.mealCount} meals • ${b.weighInCount} weigh-ins • ${escapeHtml(range)} • ${formatBytes(b.sizeBytes)}</div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-xs btn-secondary" data-local-preview="${escapeHtml(b.id)}">Preview</button>
+            <button type="button" class="btn btn-xs btn-secondary" data-local-compare="${escapeHtml(b.id)}">Compare</button>
+            <button type="button" class="btn btn-xs btn-primary" data-local-restore="${escapeHtml(b.id)}">Restore</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-local-download="${escapeHtml(b.id)}">Download</button>
+          </div>
+        </div>
+      `;
+    };
+
+    const latest = this.localBackups[0];
+    const older = this.localBackups.slice(1);
+    const visibleOlder = this.localShowAll ? older : older.slice(0, 10);
+    const hiddenCount = older.length - visibleOlder.length;
+
     return `
       <div class="backup-list">
-        ${this.localBackups.map((b) => {
-          const range = b.dateRangeStart ? `${b.dateRangeStart} → ${b.dateRangeEnd}` : 'Empty';
-          const label = this.formatBackupTriggerLabel(b.trigger);
-          return `
-            <div class="backup-row">
-              <div class="backup-row-top">
-                <div>
-                  <strong>${escapeHtml(formatDateTimeShort(b.createdAt))}</strong>
-                  <span class="badge badge-info" style="margin-left: 6px;">${escapeHtml(label)}</span>
-                  <div class="small muted num">${b.mealCount} meals • ${b.weighInCount} weigh-ins • ${escapeHtml(range)} • ${formatBytes(b.sizeBytes)}</div>
-                </div>
-              </div>
-              <div class="btn-row">
-                <button type="button" class="btn btn-xs btn-secondary" data-local-preview="${escapeHtml(b.id)}">Preview</button>
-                <button type="button" class="btn btn-xs btn-secondary" data-local-compare="${escapeHtml(b.id)}">Compare</button>
-                <button type="button" class="btn btn-xs btn-primary" data-local-restore="${escapeHtml(b.id)}">Restore</button>
-                <button type="button" class="btn btn-xs btn-ghost" data-local-download="${escapeHtml(b.id)}">Download</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
+        ${renderRow(latest)}
       </div>
+      ${older.length > 0 ? `
+        <details id="local-older-backups" ${this.localHistoryOpen ? 'open' : ''} style="margin-top: 8px;">
+          <summary>Older backups (${older.length > 10 && !this.localShowAll ? `next 10 of ${older.length}` : older.length})</summary>
+          <div class="backup-list" style="margin-top: 8px;">
+            ${visibleOlder.map(renderRow).join('')}
+          </div>
+          ${older.length > 10 ? `
+            <button type="button" id="btn-toggle-all-local-backups" class="btn btn-xs btn-ghost" style="margin-top: 8px;">
+              ${this.localShowAll ? 'Show only 10 older backups' : `Show all ${older.length} older backups (+${hiddenCount} more)`}
+            </button>
+          ` : ''}
+        </details>
+      ` : ''}
     `;
   }
 
@@ -535,30 +559,51 @@ export class SettingsView {
     if (!this.cloudBackups.length) {
       return `<div class="card-muted small muted">No cloud backups found yet. Tap <strong>Back Up &amp; Sync Now</strong> or <strong>Refresh Cloud List</strong>.</div>`;
     }
-    return `
-      <div class="backup-list">
-        ${this.cloudBackups.map((entry, idx) => `
-          <div class="backup-row">
-            <div class="backup-row-top">
-              <div>
-                <strong>${escapeHtml(entry.label)}</strong>
-                <span class="badge badge-neutral" style="margin-left:6px;">${escapeHtml(entry.kind)}</span>
-                <div class="small muted">
-                  <code>${escapeHtml(entry.path)}</code>
-                  ${entry.committedAt ? ` • ${escapeHtml(formatDateTimeShort(entry.committedAt))}` : ''}
-                  ${entry.sizeBytes ? ` • ${formatBytes(entry.sizeBytes)}` : ''}
-                </div>
-              </div>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn btn-xs btn-secondary" data-cloud-preview="${idx}">Preview</button>
-              <button type="button" class="btn btn-xs btn-secondary" data-cloud-compare="${idx}">Compare</button>
-              <button type="button" class="btn btn-xs btn-primary" data-cloud-restore="${idx}">Restore</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-cloud-download="${idx}">Download</button>
+
+    const renderRow = (entry, origIdx) => `
+      <div class="backup-row">
+        <div class="backup-row-top">
+          <div>
+            <strong>${escapeHtml(entry.label)}</strong>
+            <span class="badge badge-neutral" style="margin-left:6px;">${escapeHtml(entry.kind)}</span>
+            <div class="small muted">
+              <code>${escapeHtml(entry.path)}</code>
+              ${entry.committedAt ? ` • ${escapeHtml(formatDateTimeShort(entry.committedAt))}` : ''}
+              ${entry.sizeBytes ? ` • ${formatBytes(entry.sizeBytes)}` : ''}
             </div>
           </div>
-        `).join('')}
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-xs btn-secondary" data-cloud-preview="${origIdx}">Preview</button>
+          <button type="button" class="btn btn-xs btn-secondary" data-cloud-compare="${origIdx}">Compare</button>
+          <button type="button" class="btn btn-xs btn-primary" data-cloud-restore="${origIdx}">Restore</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-cloud-download="${origIdx}">Download</button>
+        </div>
       </div>
+    `;
+
+    const latest = this.cloudBackups[0];
+    const older = this.cloudBackups.slice(1);
+    const visibleOlder = this.cloudShowAll ? older : older.slice(0, 10);
+    const hiddenCount = older.length - visibleOlder.length;
+
+    return `
+      <div class="backup-list">
+        ${renderRow(latest, 0)}
+      </div>
+      ${older.length > 0 ? `
+        <details id="cloud-older-backups" ${this.cloudHistoryOpen ? 'open' : ''} style="margin-top: 8px;">
+          <summary>Older cloud backups (${older.length > 10 && !this.cloudShowAll ? `next 10 of ${older.length}` : older.length})</summary>
+          <div class="backup-list" style="margin-top: 8px;">
+            ${visibleOlder.map((entry, i) => renderRow(entry, i + 1)).join('')}
+          </div>
+          ${older.length > 10 ? `
+            <button type="button" id="btn-toggle-all-cloud-backups" class="btn btn-xs btn-ghost" style="margin-top: 8px;">
+              ${this.cloudShowAll ? 'Show only 10 older backups' : `Show all ${older.length} older backups (+${hiddenCount} more)`}
+            </button>
+          ` : ''}
+        </details>
+      ` : ''}
     `;
   }
 
@@ -906,6 +951,26 @@ export class SettingsView {
     });
 
     this.container.querySelector('#btn-refresh-cloud')?.addEventListener('click', () => this.loadCloudHistory());
+
+    const localOlderEl = this.container.querySelector('#local-older-backups');
+    localOlderEl?.addEventListener('toggle', () => {
+      this.localHistoryOpen = localOlderEl.open;
+    });
+    this.container.querySelector('#btn-toggle-all-local-backups')?.addEventListener('click', () => {
+      this.localHistoryOpen = true;
+      this.localShowAll = !this.localShowAll;
+      this.render();
+    });
+
+    const cloudOlderEl = this.container.querySelector('#cloud-older-backups');
+    cloudOlderEl?.addEventListener('toggle', () => {
+      this.cloudHistoryOpen = cloudOlderEl.open;
+    });
+    this.container.querySelector('#btn-toggle-all-cloud-backups')?.addEventListener('click', () => {
+      this.cloudHistoryOpen = true;
+      this.cloudShowAll = !this.cloudShowAll;
+      this.render();
+    });
 
     // Local snapshot actions
     this.container.querySelectorAll('[data-local-preview]').forEach((btn) => {
