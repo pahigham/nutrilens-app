@@ -57,6 +57,7 @@ export const DIETARY_PATTERNS = {
       vitaminB12: ['salmon', 'eggs', 'milk or yogurt', 'fortified cereal', 'lean beef'],
       calcium: ['plain yogurt', 'milk', 'fortified soy milk', 'cheddar cheese', 'bok choy'],
       potassium: ['baked potato with skin', 'banana', 'avocado', 'white beans', 'salmon'],
+      vitaminC: ['bell peppers', 'oranges or kiwi', 'strawberries', 'broccoli', 'Brussels sprouts'],
       vitaminD: ['wild salmon', 'fortified milk', 'UV-exposed mushrooms', 'egg yolks', 'sardines']
     }
   },
@@ -75,6 +76,7 @@ export const DIETARY_PATTERNS = {
       vitaminB12: ['mackerel or sardines', 'mussels', 'Greek yogurt', 'feta cheese', 'eggs'],
       calcium: ['Greek yogurt', 'feta cheese', 'sardines with bones', 'almonds', 'broccoli rabe'],
       potassium: ['tomatoes', 'white beans', 'avocado', 'roasted sweet potato', 'oranges'],
+      vitaminC: ['red bell peppers', 'oranges', 'tomatoes', 'strawberries', 'broccoli'],
       vitaminD: ['sardines', 'salmon', 'mackerel', 'egg yolks', 'fortified dairy']
     }
   },
@@ -93,6 +95,7 @@ export const DIETARY_PATTERNS = {
       vitaminB12: ['nutritional yeast (fortified)', 'fortified soy/oat milk', 'B12 supplement', 'fortified plant yogurt', 'eggs/dairy if ovo-lacto'],
       calcium: ['calcium-set tofu', 'fortified soy or almond milk', 'kale', 'tahini', 'chia seeds'],
       potassium: ['edamame', 'sweet potato', 'avocado', 'black beans', 'coconut water'],
+      vitaminC: ['red bell peppers', 'kiwi or oranges', 'strawberries', 'broccoli', 'kale'],
       vitaminD: ['UV-treated maitake/portobello mushrooms', 'fortified plant milk', 'fortified orange juice', 'vegan D3 supplement']
     }
   },
@@ -111,6 +114,7 @@ export const DIETARY_PATTERNS = {
       vitaminB12: ['tuna', 'salmon', 'lean beef', 'Greek yogurt', 'eggs'],
       calcium: ['cottage cheese', 'whey protein + milk', 'Greek yogurt', 'fortified soy milk', 'sardines'],
       potassium: ['salmon', 'chicken + sweet potato', 'avocado', 'spinach', 'banana'],
+      vitaminC: ['bell peppers', 'strawberries', 'broccoli', 'kiwi', 'citrus fruit'],
       vitaminD: ['sockeye salmon', 'trout', 'fortified milk', 'egg yolks', 'vitamin D3 supplement']
     }
   }
@@ -178,5 +182,6 @@ export const CLOUD_SYNC_DEBOUNCE_MS = 5 * 1000;
 export const CLOUD_PULL_POLL_MS = 2 * 60 * 1000;
 export const CLOUD_PULL_THROTTLE_MS = 4 * 1000;
 export const TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+export const ALERT_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
 export const KCAL_PER_KG = 7700;
 export const KCAL_PER_LB = 3500;

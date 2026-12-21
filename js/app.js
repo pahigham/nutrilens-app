@@ -4,7 +4,7 @@ import {
   fetchGitHubBackupContent,
   restoreFromPayload
 } from './backup.js';
-import { MODEL_CATALOG_TTL_MS } from './constants.js';
+import { ALERT_SNOOZE_MS, MODEL_CATALOG_TTL_MS } from './constants.js';
 import {
   deleteMeal,
   deleteWeighIn,
@@ -22,7 +22,7 @@ import {
 import { buildDemoDataset } from './demoData.js';
 import { SUPPLEMENT_PRESETS } from './foods.js';
 import { fetchAvailableGeminiModels } from './gemini.js';
-import { evaluateNutritionalFlags, getAlertId } from './nutrition.js';
+import { evaluateNutritionalFlags, getAlertId, isAlertSnoozed } from './nutrition.js';
 import {
   escapeHtml,
   formatRelativeTime,
@@ -331,21 +331,31 @@ class NutriLensApp {
 
   pruneResolvedAlerts(activeIdSet) {
     const alertState = this.ensureAlertState();
+    const now = Date.now();
     let changed = false;
+    for (const id of Object.keys(alertState.dismissed)) {
+      const dTs = Number(alertState.dismissed[id]) || 0;
+      if (!activeIdSet.has(id)) {
+        delete alertState.dismissed[id];
+        alertState.restored[id] = now;
+        changed = true;
+      } else if ((now - dTs) >= ALERT_SNOOZE_MS) {
+        delete alertState.dismissed[id];
+        if ((Number(alertState.read[id]) || 0) <= dTs) {
+          delete alertState.read[id];
+        }
+        changed = true;
+      }
+    }
     for (const id of Object.keys(alertState.read)) {
       if (!activeIdSet.has(id)) {
         delete alertState.read[id];
         changed = true;
       }
     }
-    for (const id of Object.keys(alertState.dismissed)) {
-      if (!activeIdSet.has(id)) {
-        delete alertState.dismissed[id];
-        changed = true;
-      }
-    }
     for (const id of Object.keys(alertState.restored)) {
-      if (!activeIdSet.has(id)) {
+      const rTs = Number(alertState.restored[id]) || 0;
+      if (!rTs || (now - rTs) >= ALERT_SNOOZE_MS) {
         delete alertState.restored[id];
         changed = true;
       }
@@ -358,7 +368,7 @@ class NutriLensApp {
   updateAlertBadge() {
     const badge = document.getElementById('nav-alerts-badge');
     if (!badge || !this.state) return;
-    const { deficiencies, excesses, meta } = evaluateNutritionalFlags(this.state.meals, this.state.profile);
+    const { deficiencies, excesses, meta } = evaluateNutritionalFlags(this.state.meals, this.state.profile, this.state.weighIns);
     if (!meta.enoughData) {
       badge.textContent = '0';
       badge.classList.add('hidden');
@@ -371,7 +381,7 @@ class NutriLensApp {
     ];
     this.pruneResolvedAlerts(new Set(activeIds));
     const unreadCount = activeIds.filter(
-      (id) => !alertState.read[id] && !alertState.dismissed[id]
+      (id) => !alertState.read[id] && !isAlertSnoozed(alertState.dismissed, id)
     ).length;
     badge.textContent = String(unreadCount);
     badge.classList.toggle('hidden', unreadCount === 0);
@@ -404,7 +414,7 @@ class NutriLensApp {
     alertState.read[id] = now;
     delete alertState.restored[id];
     await setMeta('alertState', alertState);
-    this.showToast('Alert dismissed.');
+    this.showToast('Alert snoozed for 7 days.');
     this.refreshMirrorAndNotify('alert-update');
   }
 
@@ -417,7 +427,7 @@ class NutriLensApp {
       delete alertState.restored[id];
     }
     await setMeta('alertState', alertState);
-    this.showToast('All active alerts dismissed.');
+    this.showToast('All active alerts snoozed for 7 days.');
     this.refreshMirrorAndNotify('alert-update');
   }
 

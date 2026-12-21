@@ -1,4 +1,5 @@
 import {
+  ALERT_SNOOZE_MS,
   AUTO_SNAPSHOT_DEBOUNCE_MS,
   CLOUD_PULL_POLL_MS,
   CLOUD_PULL_THROTTLE_MS,
@@ -45,19 +46,21 @@ export function pruneDeletedIds(deletedIds = {}, now = Date.now()) {
   };
 }
 
-export function normalizeAlertState(alertState = {}) {
-  const cleanMap = (bucket = {}) => {
+export function normalizeAlertState(alertState = {}, now = Date.now()) {
+  const cleanMap = (bucket = {}, maxAgeMs = null) => {
     const out = {};
     for (const [id, ts] of Object.entries(bucket || {})) {
       const n = Number(ts);
-      if (Number.isFinite(n) && n > 0) out[id] = n;
+      if (!Number.isFinite(n) || n <= 0) continue;
+      if (maxAgeMs !== null && (now - n) >= maxAgeMs) continue;
+      out[id] = n;
     }
     return out;
   };
   return {
     read: cleanMap(alertState?.read),
-    dismissed: cleanMap(alertState?.dismissed),
-    restored: cleanMap(alertState?.restored)
+    dismissed: cleanMap(alertState?.dismissed, ALERT_SNOOZE_MS),
+    restored: cleanMap(alertState?.restored, ALERT_SNOOZE_MS)
   };
 }
 

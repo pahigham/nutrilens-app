@@ -1,5 +1,6 @@
 import {
   ACTIVITY_LEVELS,
+  ALERT_SNOOZE_MS,
   DIETARY_PATTERNS,
   KCAL_PER_KG,
   KCAL_PER_LB,
@@ -8,9 +9,11 @@ import {
 import {
   addDays,
   createEmptyNutrients,
+  formatWeight,
   getMonthKey,
   getWeekStartKey,
   normalizeNutrients,
+  parseLocalDateKey,
   roundTo,
   scaleNutrients,
   sumNutrientList,
@@ -425,16 +428,30 @@ export function getAlertId(kind, key) {
   return `${kind}:${key}`;
 }
 
-export function evaluateNutritionalFlags(meals = [], profile) {
+export function isAlertSnoozed(dismissedMap = {}, id, now = Date.now()) {
+  const ts = Number(dismissedMap?.[id]);
+  return Number.isFinite(ts) && ts > 0 && (now - ts) < ALERT_SNOOZE_MS;
+}
+
+export function getSnoozeRemainingDays(dismissedMap = {}, id, now = Date.now()) {
+  const ts = Number(dismissedMap?.[id]);
+  if (!Number.isFinite(ts) || ts <= 0) return 0;
+  const remMs = ALERT_SNOOZE_MS - (now - ts);
+  if (remMs <= 0) return 0;
+  return Math.max(1, Math.ceil(remMs / 86400000));
+}
+
+export function evaluateNutritionalFlags(meals = [], profile, weighIns = []) {
   const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
+  const yesterdayKey = addDays(todayKey, -1);
   const targets = getEffectiveTargets(profile);
   const tdee = calculateTDEE(profile);
   const pattern = DIETARY_PATTERNS[profile.dietaryPattern] || DIETARY_PATTERNS.standard;
 
-  const getWindowDays = (n) => {
+  const getCompletedWindowDays = (n) => {
     const out = [];
-    for (let i = n - 1; i >= 0; i--) {
+    for (let i = n; i >= 1; i--) {
       const dk = addDays(todayKey, -i);
       const entry = dayMap.get(dk);
       if (entry && entry.meals.length > 0) out.push(entry);
@@ -442,13 +459,20 @@ export function evaluateNutritionalFlags(meals = [], profile) {
     return out;
   };
 
-  const days3 = getWindowDays(3);
-  const days7 = getWindowDays(7);
+  const days3 = getCompletedWindowDays(3);
+  const days7 = getCompletedWindowDays(7);
 
   const avgOf = (entries, key) => {
     if (!entries.length) return null;
     const sum = entries.reduce((acc, e) => acc + (e.totals[key] || 0), 0);
     return sum / entries.length;
+  };
+
+  const fmtAvgParts = (a3, a7, unitSuffix = '') => {
+    const parts = [];
+    if (a3 !== null) parts.push(`3d avg: ${Math.round(a3)}${unitSuffix}`);
+    if (a7 !== null) parts.push(`7d avg: ${Math.round(a7)}${unitSuffix}`);
+    return parts.join(' • ');
   };
 
   const deficiencies = [];
@@ -466,6 +490,7 @@ export function evaluateNutritionalFlags(meals = [], profile) {
     { key: 'vitaminB12', label: 'Vitamin B12', unit: 'mcg', threshold: 0.75 },
     { key: 'calcium', label: 'Calcium', unit: 'mg', threshold: 0.75 },
     { key: 'potassium', label: 'Potassium', unit: 'mg', threshold: 0.75 },
+    { key: 'vitaminC', label: 'Vitamin C', unit: 'mg', threshold: 0.75 },
     { key: 'vitaminD', label: 'Vitamin D', unit: 'mcg', threshold: 0.70 }
   ];
 
@@ -533,10 +558,12 @@ export function evaluateNutritionalFlags(meals = [], profile) {
   }
 
   // Extreme deficit / surplus (> 1 kg or ~2 lbs per week => ~1100 kcal/day; flag at > 1000 kcal/day)
+  // Plus Calorie Goal Drift when not extreme
   const calAvg3 = has3 ? avgOf(days3, 'calories') : null;
   const calAvg7 = has7 ? avgOf(days7, 'calories') : null;
   const bal3 = calAvg3 !== null ? calAvg3 - tdee : null;
   const bal7 = calAvg7 !== null ? calAvg7 - tdee : null;
+  const weightGoal = profile?.weightGoal || 'maintain';
 
   if ((bal3 !== null && bal3 < -1000) || (bal7 !== null && bal7 < -1000)) {
     const activeBal = bal7 !== null && bal7 < -1000 ? bal7 : bal3;
@@ -548,7 +575,8 @@ export function evaluateNutritionalFlags(meals = [], profile) {
       avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
       avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
       pct: Math.round((Math.abs(activeBal) / 1100) * 100),
-      windowLabel: bal3 < -1000 && bal7 < -1000 ? '3-day & 7-day' : bal7 < -1000 ? '7-day' : '3-day',
+      windowLabel: bal3 !== null && bal3 < -1000 && bal7 !== null && bal7 < -1000 ? '3-day & 7-day' : bal7 !== null && bal7 < -1000 ? '7-day' : '3-day',
+      summaryText: `${fmtAvgParts(calAvg3, calAvg7, ' kcal')} (TDEE: ${tdee} kcal)`,
       advice: `Your average deficit (${Math.round(activeBal)} kcal/day vs. ${tdee} kcal TDEE) exceeds a 1 kg / 2 lb per week pace. Consider adding nutrient-dense meals to protect muscle mass and energy.`
     });
   } else if ((bal3 !== null && bal3 > 1000) || (bal7 !== null && bal7 > 1000)) {
@@ -561,14 +589,132 @@ export function evaluateNutritionalFlags(meals = [], profile) {
       avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
       avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
       pct: Math.round((activeBal / 1100) * 100),
-      windowLabel: bal3 > 1000 && bal7 > 1000 ? '3-day & 7-day' : bal7 > 1000 ? '7-day' : '3-day',
+      windowLabel: bal3 !== null && bal3 > 1000 && bal7 !== null && bal7 > 1000 ? '3-day & 7-day' : bal7 !== null && bal7 > 1000 ? '7-day' : '3-day',
+      summaryText: `${fmtAvgParts(calAvg3, calAvg7, ' kcal')} (TDEE: ${tdee} kcal)`,
       advice: `Your average surplus (+${Math.round(activeBal)} kcal/day vs. ${tdee} kcal TDEE) exceeds a 1 kg / 2 lb per week gain pace.`
     });
+  } else if (targets.calories > 0) {
+    const goal = targets.calories;
+    const aboveRatio = weightGoal === 'gain' ? 1.15 : 1.10;
+    const belowRatio = weightGoal === 'lose' ? 0.80 : 0.90;
+
+    const above3 = calAvg3 !== null && calAvg3 > goal * aboveRatio && (calAvg3 - goal) >= 150;
+    const above7 = calAvg7 !== null && calAvg7 > goal * aboveRatio && (calAvg7 - goal) >= 150;
+    const below3 = calAvg3 !== null && calAvg3 < goal * belowRatio && (goal - calAvg3) >= 150;
+    const below7 = calAvg7 !== null && calAvg7 < goal * belowRatio && (goal - calAvg7) >= 150;
+
+    if (above3 || above7) {
+      const activeAvg = above7 ? calAvg7 : calAvg3;
+      const diff = Math.round(activeAvg - goal);
+      const goalLabel = weightGoal === 'lose' ? 'weight-loss' : weightGoal === 'gain' ? 'weight-gain' : 'maintenance';
+      excesses.push({
+        key: 'calorieAboveGoal',
+        label: 'Above Daily Calorie Goal',
+        unit: 'kcal',
+        limit: goal,
+        avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
+        avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
+        pct: Math.round((activeAvg / goal) * 100),
+        windowLabel: above3 && above7 ? '3-day & 7-day' : above7 ? '7-day' : '3-day',
+        summaryText: `${fmtAvgParts(calAvg3, calAvg7, ' kcal')} vs goal ${goal} kcal (${Math.round((activeAvg / goal) * 100)}%)`,
+        advice: `Averaging +${diff} kcal/day above your ${goalLabel} goal. Trimming snacks, drinks, or cooking oils slightly can bring your pace back on target.`
+      });
+    } else if (below3 || below7) {
+      const activeAvg = below7 ? calAvg7 : calAvg3;
+      const diff = Math.round(goal - activeAvg);
+      const goalLabel = weightGoal === 'lose' ? 'weight-loss' : weightGoal === 'gain' ? 'weight-gain' : 'maintenance';
+      excesses.push({
+        key: 'calorieBelowGoal',
+        label: 'Below Daily Calorie Goal',
+        unit: 'kcal',
+        limit: goal,
+        avg3: calAvg3 !== null ? Math.round(calAvg3) : null,
+        avg7: calAvg7 !== null ? Math.round(calAvg7) : null,
+        pct: Math.round((activeAvg / goal) * 100),
+        windowLabel: below3 && below7 ? '3-day & 7-day' : below7 ? '7-day' : '3-day',
+        summaryText: `${fmtAvgParts(calAvg3, calAvg7, ' kcal')} vs goal ${goal} kcal (${Math.round((activeAvg / goal) * 100)}%)`,
+        advice: `Averaging ${diff} kcal/day below your ${goalLabel} goal. Consider adding a balanced meal or protein-rich snack if you are feeling low on energy or hungry.`
+      });
+    }
   }
 
-  // Positive Streaks
+  // Weight Trend vs. Goal (last 21 days)
+  const weightCutoff = addDays(todayKey, -21);
+  const weightPoints = buildActualWeightSeries(weighIns, '30d').points.filter((p) => p.dateKey >= weightCutoff);
+  if (weightPoints.length >= 2) {
+    const firstPt = weightPoints[0];
+    const lastPt = weightPoints[weightPoints.length - 1];
+    const spanDays = Math.round((parseLocalDateKey(lastPt.dateKey) - parseLocalDateKey(firstPt.dateKey)) / 86400000);
+    if (spanDays >= 5) {
+      const startKg = weightPoints.length >= 4
+        ? (weightPoints[0].weightKg + weightPoints[1].weightKg) / 2
+        : firstPt.weightKg;
+      const endKg = weightPoints.length >= 4
+        ? (weightPoints[weightPoints.length - 1].weightKg + weightPoints[weightPoints.length - 2].weightKg) / 2
+        : lastPt.weightKg;
+      const deltaKg = roundTo(endKg - startKg, 2);
+      const weeklyRateKg = roundTo((deltaKg / spanDays) * 7, 2);
+      const unitSystem = profile?.unitSystem || 'metric';
+      const deltaLabel = formatWeight(deltaKg, unitSystem, true);
+      const rateLabel = formatWeight(weeklyRateKg, unitSystem, true);
+      const summaryText = `${deltaLabel} over ${spanDays}d (${rateLabel}/wk • ${weightPoints.length} weigh-ins)`;
+
+      if (weightGoal === 'lose' && deltaKg >= 0.4 && weeklyRateKg >= 0.25) {
+        excesses.push({
+          key: 'weightTrendUp',
+          label: 'Weight Trending Up vs. Loss Goal',
+          unit: '',
+          limit: null,
+          avg3: null,
+          avg7: null,
+          pct: null,
+          windowLabel: `${spanDays}-day trend`,
+          summaryText,
+          advice: 'Your logged weight is rising despite a weight-loss goal. Check Trends to see if average intake, portion sizes, or water retention explain the shift.'
+        });
+      } else if (weightGoal === 'gain' && deltaKg <= -0.4 && weeklyRateKg <= -0.25) {
+        excesses.push({
+          key: 'weightTrendDown',
+          label: 'Weight Trending Down vs. Gain Goal',
+          unit: '',
+          limit: null,
+          avg3: null,
+          avg7: null,
+          pct: null,
+          windowLabel: `${spanDays}-day trend`,
+          summaryText,
+          advice: 'Your logged weight is declining despite a weight-gain goal. Consider adding calorie-dense whole foods or adjusting your daily target.'
+        });
+      } else if (weightGoal === 'maintain' && Math.abs(deltaKg) >= 0.8 && Math.abs(weeklyRateKg) >= 0.4) {
+        excesses.push({
+          key: 'weightTrendDrift',
+          label: deltaKg > 0 ? 'Weight Drifting Up vs. Maintenance' : 'Weight Drifting Down vs. Maintenance',
+          unit: '',
+          limit: null,
+          avg3: null,
+          avg7: null,
+          pct: null,
+          windowLabel: `${spanDays}-day trend`,
+          summaryText,
+          advice: 'Your recent weight trend has shifted noticeably from maintenance. Review Trends if you would like to recalibrate portions or your TDEE.'
+        });
+      } else if (weightGoal === 'lose' && deltaKg <= -0.3 && deltaKg >= -2.5) {
+        streaks.push({
+          title: 'Weight Loss On Track',
+          detail: `Down ${formatWeight(Math.abs(deltaKg), unitSystem)} over the last ${spanDays} days (${rateLabel}/wk across ${weightPoints.length} weigh-ins).`
+        });
+      } else if (weightGoal === 'gain' && deltaKg >= 0.3 && deltaKg <= 2.5) {
+        streaks.push({
+          title: 'Weight Gain On Track',
+          detail: `Up ${formatWeight(Math.abs(deltaKg), unitSystem)} over the last ${spanDays} days (${rateLabel}/wk across ${weightPoints.length} weigh-ins).`
+        });
+      }
+    }
+  }
+
+  // Positive Streaks (logging streak includes today if logged; goal streaks use completed days only)
   let loggingStreak = 0;
-  let cursor = dayMap.has(todayKey) ? todayKey : addDays(todayKey, -1);
+  let cursor = dayMap.has(todayKey) ? todayKey : yesterdayKey;
   while (dayMap.has(cursor) && dayMap.get(cursor).meals.length > 0 && loggingStreak < 365) {
     loggingStreak++;
     cursor = addDays(cursor, -1);
@@ -582,7 +728,7 @@ export function evaluateNutritionalFlags(meals = [], profile) {
 
   const countStreak = (predicate) => {
     let count = 0;
-    let d = dayMap.has(todayKey) ? todayKey : addDays(todayKey, -1);
+    let d = yesterdayKey;
     while (dayMap.has(d) && dayMap.get(d).meals.length > 0 && count < 365) {
       if (predicate(dayMap.get(d).totals)) count++;
       else break;
@@ -633,7 +779,7 @@ export function evaluateNutritionalFlags(meals = [], profile) {
       loggedDays3: days3.length,
       loggedDays7: days7.length,
       dietaryPatternLabel: pattern.label,
-      enoughData: has3 || has7,
+      enoughData: has3 || has7 || excesses.length > 0,
       activeSupplementsCount: (profile?.dailySupplements || []).filter((s) => s && s.enabled !== false).length
     }
   };

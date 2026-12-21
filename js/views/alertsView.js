@@ -1,4 +1,4 @@
-import { evaluateNutritionalFlags, getAlertId } from '../nutrition.js';
+import { evaluateNutritionalFlags, getAlertId, getSnoozeRemainingDays, isAlertSnoozed } from '../nutrition.js';
 import { escapeHtml } from '../utils.js';
 
 export class AlertsView {
@@ -10,28 +10,36 @@ export class AlertsView {
 
   render() {
     const state = this.ctx.getState();
-    const { deficiencies, excesses, streaks, meta } = evaluateNutritionalFlags(state.meals, state.profile);
+    const { deficiencies, excesses, streaks, meta } = evaluateNutritionalFlags(state.meals, state.profile, state.weighIns);
     const readMap = state.alertState?.read || {};
     const dismissedMap = state.alertState?.dismissed || {};
 
-    const visibleExcesses = excesses.filter((ex) => !dismissedMap[getAlertId('excess', ex.key)]);
-    const visibleDeficiencies = deficiencies.filter((def) => !dismissedMap[getAlertId('deficiency', def.key)]);
+    const visibleExcesses = excesses.filter((ex) => !isAlertSnoozed(dismissedMap, getAlertId('excess', ex.key)));
+    const visibleDeficiencies = deficiencies.filter((def) => !isAlertSnoozed(dismissedMap, getAlertId('deficiency', def.key)));
 
     const dismissedAlerts = [
       ...excesses
-        .filter((ex) => dismissedMap[getAlertId('excess', ex.key)])
-        .map((ex) => ({
-          id: getAlertId('excess', ex.key),
-          title: ex.label,
-          detail: `${ex.windowLabel} recurring excess`
-        })),
+        .filter((ex) => isAlertSnoozed(dismissedMap, getAlertId('excess', ex.key)))
+        .map((ex) => {
+          const id = getAlertId('excess', ex.key);
+          return {
+            id,
+            title: ex.label,
+            detail: `${ex.windowLabel} alert`,
+            returnsInDays: getSnoozeRemainingDays(dismissedMap, id)
+          };
+        }),
       ...deficiencies
-        .filter((def) => dismissedMap[getAlertId('deficiency', def.key)])
-        .map((def) => ({
-          id: getAlertId('deficiency', def.key),
-          title: `Low ${def.label} (${def.pct}% of target)`,
-          detail: `${def.windowLabel} sustained deficiency`
-        }))
+        .filter((def) => isAlertSnoozed(dismissedMap, getAlertId('deficiency', def.key)))
+        .map((def) => {
+          const id = getAlertId('deficiency', def.key);
+          return {
+            id,
+            title: `Low ${def.label} (${def.pct}% of target)`,
+            detail: `${def.windowLabel} sustained deficiency`,
+            returnsInDays: getSnoozeRemainingDays(dismissedMap, id)
+          };
+        })
     ];
 
     const visibleIds = [
@@ -45,7 +53,7 @@ export class AlertsView {
         <div class="card-header">
           <div>
             <h2 class="card-title">Smart Nutritional Flags</h2>
-            <p class="card-subtitle">Rolling 3-day (${meta.loggedDays3} logged) &amp; 7-day (${meta.loggedDays7} logged) pattern analysis</p>
+            <p class="card-subtitle">Completed-day rolling analysis — last 3d (${meta.loggedDays3} logged) &amp; 7d (${meta.loggedDays7} logged), excluding today</p>
           </div>
           <span class="badge badge-info">${escapeHtml(meta.dietaryPatternLabel)}</span>
         </div>
@@ -66,7 +74,7 @@ export class AlertsView {
               <div class="num" style="font-size:1.3rem; font-weight:800; color: ${visibleDeficiencies.length ? 'var(--warning)' : 'var(--success)'};">${visibleDeficiencies.length}</div>
             </div>
             <div class="estimate-tile">
-              <div class="small muted">Recurring Excesses</div>
+              <div class="small muted">Goal Pace &amp; Excesses</div>
               <div class="num" style="font-size:1.3rem; font-weight:800; color: ${visibleExcesses.length ? 'var(--danger)' : 'var(--success)'};">${visibleExcesses.length}</div>
             </div>
             <div class="estimate-tile">
@@ -82,7 +90,7 @@ export class AlertsView {
               </span>
               <div class="btn-row">
                 ${unreadIds.length > 0 ? `<button type="button" id="btn-alerts-mark-all-read" class="btn btn-sm btn-primary">Mark All Read</button>` : ''}
-                ${visibleIds.length > 0 ? `<button type="button" id="btn-alerts-dismiss-all" class="btn btn-sm btn-secondary">Dismiss All</button>` : ''}
+                ${visibleIds.length > 0 ? `<button type="button" id="btn-alerts-dismiss-all" class="btn btn-sm btn-secondary">Snooze All (7d)</button>` : ''}
               </div>
             </div>
           ` : ''}
@@ -112,15 +120,15 @@ export class AlertsView {
           `}
         </div>
 
-        <!-- Recurring Excesses -->
+        <!-- Goal Pace, Weight & Excess Warnings -->
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Recurring Excesses &amp; Rate Warnings</h3>
+            <h3 class="card-title">Goal Pace, Weight &amp; Excess Warnings</h3>
           </div>
           ${excesses.length === 0 ? `
-            <div class="small muted">No recurring sodium, saturated fat, sugar, or extreme calorie-rate flags detected.</div>
+            <div class="small muted">No recurring sodium, saturated fat, sugar, calorie-goal, or weight-trend flags detected.</div>
           ` : visibleExcesses.length === 0 ? `
-            <div class="small muted">All recurring excess alerts are dismissed. You can restore them below.</div>
+            <div class="small muted">All active warnings are snoozed for 7 days. You can restore them below.</div>
           ` : `
             <div class="meal-list">
               ${visibleExcesses.map((ex) => {
@@ -136,17 +144,19 @@ export class AlertsView {
                       <span class="badge badge-danger">${escapeHtml(ex.windowLabel)}</span>
                     </div>
                     <div class="small num">
-                      ${ex.avg3 !== null ? `3d avg: <strong>${ex.avg3}</strong>` : ''}
-                      ${ex.avg3 !== null && ex.avg7 !== null ? ' • ' : ''}
-                      ${ex.avg7 !== null ? `7d avg: <strong>${ex.avg7}</strong>` : ''}
-                      ${ex.key.startsWith('extreme') ? ` (TDEE: ${ex.limit} kcal)` : ` vs limit ${ex.limit} ${ex.unit} (${ex.pct}%)`}
+                      ${ex.summaryText ? escapeHtml(ex.summaryText) : `
+                        ${ex.avg3 !== null ? `3d avg: <strong>${ex.avg3}</strong>` : ''}
+                        ${ex.avg3 !== null && ex.avg7 !== null ? ' • ' : ''}
+                        ${ex.avg7 !== null ? `7d avg: <strong>${ex.avg7}</strong>` : ''}
+                        ${ex.key.startsWith('extreme') ? ` (TDEE: ${ex.limit} kcal)` : ` vs limit ${ex.limit} ${ex.unit} (${ex.pct}%)`}
+                      `}
                     </div>
                     <div class="small muted">${escapeHtml(ex.advice)}</div>
                     <div class="alert-card-actions">
                       ${isUnread
                         ? `<button type="button" class="btn btn-xs btn-secondary" data-mark-read="${escapeHtml(id)}">Mark Read</button>`
                         : `<span class="small muted">Read ✓</span>`}
-                      <button type="button" class="btn btn-xs btn-ghost" data-dismiss-alert="${escapeHtml(id)}">Dismiss</button>
+                      <button type="button" class="btn btn-xs btn-ghost" data-dismiss-alert="${escapeHtml(id)}">Snooze 7d</button>
                     </div>
                   </div>
                 `;
@@ -167,9 +177,9 @@ export class AlertsView {
             </button>
           </div>
           ${deficiencies.length === 0 ? `
-            <div class="small muted">All tracked key nutrients (Protein, Fiber, Iron, B12, Calcium, Potassium, Vitamin D) are meeting rolling targets!</div>
+            <div class="small muted">All tracked key nutrients (Protein, Fiber, Iron, Vitamin C, B12, Calcium, Potassium, Vitamin D) are meeting rolling targets!</div>
           ` : visibleDeficiencies.length === 0 ? `
-            <div class="small muted">All sustained deficiency alerts are dismissed. You can restore them below.</div>
+            <div class="small muted">All sustained deficiency alerts are snoozed for 7 days. You can restore them below.</div>
           ` : `
             <div class="meal-list">
               ${visibleDeficiencies.map((def) => {
@@ -198,7 +208,7 @@ export class AlertsView {
                       ${isUnread
                         ? `<button type="button" class="btn btn-xs btn-secondary" data-mark-read="${escapeHtml(id)}">Mark Read</button>`
                         : `<span class="small muted">Read ✓</span>`}
-                      <button type="button" class="btn btn-xs btn-ghost" data-dismiss-alert="${escapeHtml(id)}">Dismiss</button>
+                      <button type="button" class="btn btn-xs btn-ghost" data-dismiss-alert="${escapeHtml(id)}">Snooze 7d</button>
                     </div>
                   </div>
                 `;
@@ -210,7 +220,7 @@ export class AlertsView {
         ${dismissedAlerts.length > 0 ? `
           <div class="card">
             <details id="dismissed-alerts-details" ${this.dismissedOpen ? 'open' : ''}>
-              <summary>Dismissed Alerts (${dismissedAlerts.length})</summary>
+              <summary>Snoozed Alerts (${dismissedAlerts.length})</summary>
               <div class="btn-row" style="margin: 10px 0;">
                 <button type="button" id="btn-alerts-restore-all" class="btn btn-xs btn-secondary">Restore All</button>
               </div>
@@ -220,7 +230,7 @@ export class AlertsView {
                     <div class="backup-row-top">
                       <div>
                         <strong>${escapeHtml(item.title)}</strong>
-                        <div class="small muted">${escapeHtml(item.detail)}</div>
+                        <div class="small muted">${escapeHtml(item.detail)} • returns in ${item.returnsInDays}d</div>
                       </div>
                       <button type="button" class="btn btn-xs btn-secondary" data-restore-alert="${escapeHtml(item.id)}">Restore</button>
                     </div>
