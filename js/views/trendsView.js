@@ -52,6 +52,12 @@ function renderAvgSubtitle(avgVal, unit, targetVal, loggedDays, winLabel, target
   return `Avg: <strong class="num">${avgVal} ${unit}</strong> (${pct}% of ${targetVal} ${unit}${suffix} • ${escapeHtml(winLabel)}, ${loggedDays} completed day${loggedDays === 1 ? '' : 's'}, excl. today)`;
 }
 
+function renderEmptySeriesMsg(granularity, winLabel) {
+  const unitWord = granularity === 'weekly' ? 'weeks' : granularity === 'monthly' ? 'months' : 'days';
+  const hint = granularity !== 'daily' ? ' — try switching Time (x-axis) Units to Days' : '';
+  return `<div class="card-muted small muted">No complete ${unitWord} logged in ${escapeHtml(winLabel)} yet${hint}.</div>`;
+}
+
 export class TrendsView {
   constructor(container, ctx) {
     this.container = container;
@@ -101,12 +107,13 @@ export class TrendsView {
     };
 
     this.container.innerHTML = `
-      <!-- Timeframe Granularity Toggle -->
+      <!-- Time (x-axis) Units Toggle -->
       <div class="card" style="padding: 10px 12px;">
-        <div class="segmented" role="tablist" aria-label="Trends Granularity">
-          <button type="button" class="seg-btn ${this.granularity === 'daily' ? 'active' : ''}" data-gran="daily">Daily</button>
-          <button type="button" class="seg-btn ${this.granularity === 'weekly' ? 'active' : ''}" data-gran="weekly">Weekly</button>
-          <button type="button" class="seg-btn ${this.granularity === 'monthly' ? 'active' : ''}" data-gran="monthly">Monthly</button>
+        <div class="field-label" style="margin-bottom: 6px;">Time (x-axis) Units</div>
+        <div class="segmented" role="tablist" aria-label="Time (x-axis) Units">
+          <button type="button" class="seg-btn ${this.granularity === 'daily' ? 'active' : ''}" data-gran="daily">Days</button>
+          <button type="button" class="seg-btn ${this.granularity === 'weekly' ? 'active' : ''}" data-gran="weekly">Weeks</button>
+          <button type="button" class="seg-btn ${this.granularity === 'monthly' ? 'active' : ''}" data-gran="monthly">Months</button>
         </div>
       </div>
 
@@ -119,7 +126,11 @@ export class TrendsView {
           </div>
         </div>
         ${renderPeriodChips('data-cal-win', this.caloriesWindow)}
-        ${chartLibReady ? `<div class="chart-box"><canvas id="chart-calories"></canvas></div>` : `<div class="card-muted small">Chart.js is unavailable offline right now. Connect once to cache charts.</div>`}
+        ${calSeries.length === 0
+          ? renderEmptySeriesMsg(this.granularity, calWinLabel)
+          : chartLibReady
+            ? `<div class="chart-box"><canvas id="chart-calories"></canvas></div>`
+            : `<div class="card-muted small">Chart.js is unavailable offline right now. Connect once to cache charts.</div>`}
       </div>
 
       <!-- Macronutrient Split Chart -->
@@ -137,7 +148,9 @@ export class TrendsView {
           }).join('')}
         </div>
         ${renderPeriodChips('data-macro-win', this.macrosWindow)}
-        ${chartLibReady ? `<div class="chart-box"><canvas id="chart-macros"></canvas></div>` : ''}
+        ${macroSeries.length === 0
+          ? renderEmptySeriesMsg(this.granularity, macroWinLabel)
+          : chartLibReady ? `<div class="chart-box"><canvas id="chart-macros"></canvas></div>` : ''}
       </div>
 
       <!-- Micronutrients, Fiber & Sodium Chart -->
@@ -155,7 +168,9 @@ export class TrendsView {
           }).join('')}
         </div>
         ${renderPeriodChips('data-micro-win', this.microWindow)}
-        ${chartLibReady ? `<div class="chart-box"><canvas id="chart-micro"></canvas></div>` : ''}
+        ${microSeries.length === 0
+          ? renderEmptySeriesMsg(this.granularity, microWinLabel)
+          : chartLibReady ? `<div class="chart-box"><canvas id="chart-micro"></canvas></div>` : ''}
       </div>
 
       <!-- Logged Scale Weight (bottom of page) -->
@@ -214,24 +229,36 @@ export class TrendsView {
     this.bindEvents();
 
     if (chartLibReady) {
-      this.charts.renderCaloriesChart(
-        this.container.querySelector('#chart-calories'),
-        calSeries,
-        targets,
-        tdee
-      );
-      this.charts.renderMacroSplitChart(
-        this.container.querySelector('#chart-macros'),
-        macroSeries,
-        targets,
-        this.selectedMacro
-      );
-      this.charts.renderMicroChart(
-        this.container.querySelector('#chart-micro'),
-        microSeries,
-        targets,
-        this.selectedMicro
-      );
+      if (calSeries.length > 0) {
+        this.charts.renderCaloriesChart(
+          this.container.querySelector('#chart-calories'),
+          calSeries,
+          targets,
+          tdee
+        );
+      } else {
+        this.charts.destroy('calories');
+      }
+      if (macroSeries.length > 0) {
+        this.charts.renderMacroSplitChart(
+          this.container.querySelector('#chart-macros'),
+          macroSeries,
+          targets,
+          this.selectedMacro
+        );
+      } else {
+        this.charts.destroy('macros');
+      }
+      if (microSeries.length > 0) {
+        this.charts.renderMicroChart(
+          this.container.querySelector('#chart-micro'),
+          microSeries,
+          targets,
+          this.selectedMicro
+        );
+      } else {
+        this.charts.destroy('micro');
+      }
       if (weightSeries.count > 0) {
         this.charts.renderWeightChart(this.container.querySelector('#chart-weight'), weightSeries, unitSystem);
       } else {

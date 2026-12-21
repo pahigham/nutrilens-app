@@ -66,7 +66,7 @@ export class TrendsChartsManager {
     const c = getThemeTokens();
     const labels = series.map((p) => p.label);
     const values = series.map((p) => Math.round(p.totals.calories || 0));
-    const ptRadius = labels.length > 35 ? 1.5 : 3;
+    const ptRadius = labels.length === 1 ? 5 : (labels.length > 35 ? 1.5 : 3);
 
     return this.renderChart('calories', canvas, {
       type: 'line',
@@ -123,7 +123,7 @@ export class TrendsChartsManager {
     const targetVal = targets[metricKey] || 0;
     const labels = series.map((p) => p.label);
     const values = series.map((p) => roundTo(p.totals[metricKey] || 0, meta.decimals));
-    const ptRadius = labels.length > 35 ? 1.5 : 3;
+    const ptRadius = labels.length === 1 ? 5 : (labels.length > 35 ? 1.5 : 3);
 
     const palettes = {
       protein: { stroke: c.protein, fill: 'rgba(79, 70, 229, 0.14)' },
@@ -178,7 +178,7 @@ export class TrendsChartsManager {
     const targetVal = targets[metricKey] || 0;
     const labels = series.map((p) => p.label);
     const values = series.map((p) => roundTo(p.totals[metricKey] || 0, meta.decimals));
-    const ptRadius = labels.length > 35 ? 1.5 : 3;
+    const ptRadius = labels.length === 1 ? 5 : (labels.length > 35 ? 1.5 : 3);
 
     return this.renderChart('micro', canvas, {
       type: 'line',

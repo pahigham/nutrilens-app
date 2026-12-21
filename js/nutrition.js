@@ -139,113 +139,113 @@ export function aggregateByDay(meals = [], profile = null) {
   return map;
 }
 
-function dateKeyToNoonMs(dateKey) {
-  const [y, m, d] = String(dateKey).split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0).getTime();
-}
-
 export function buildTimeSeries(meals = [], profile, granularity = 'daily', windowKey = 'all') {
   const dayMap = aggregateByDay(meals, profile);
   const todayKey = toLocalDateKey();
+  const yesterdayKey = addDays(todayKey, -1);
   const loggedDates = Array.from(dayMap.entries())
     .filter(([, entry]) => entry.meals.length > 0)
     .map(([dk]) => dk)
     .sort();
-  const earliestKey = loggedDates[0] || null;
-  const msPerDay = 86400000;
+  if (loggedDates.length === 0) return [];
+  const earliestKey = loggedDates[0];
 
   if (granularity === 'daily') {
-    let totalDays = 14;
-    if (windowKey === '7d') totalDays = 7;
-    else if (windowKey === '30d') totalDays = 30;
-    else if (windowKey === '90d') totalDays = 90;
-    else if (earliestKey) {
-      const diffDays = Math.round((dateKeyToNoonMs(todayKey) - dateKeyToNoonMs(earliestKey)) / msPerDay);
-      totalDays = Math.max(7, Math.min(365, diffDays + 1));
-    }
+    const daysBackMap = { '7d': 7, '30d': 30, '90d': 90 };
+    const daysBack = daysBackMap[windowKey] || null;
+    const windowStart = daysBack ? addDays(todayKey, -daysBack) : earliestKey;
+    const startKey = windowStart > earliestKey ? windowStart : earliestKey;
 
-    const points = [];
-    for (let i = totalDays - 1; i >= 0; i--) {
-      const dk = addDays(todayKey, -i);
-      const entry = dayMap.get(dk);
-      points.push({
+    return loggedDates
+      .filter((dk) => dk >= startKey && dk <= yesterdayKey)
+      .slice(-365)
+      .map((dk) => ({
         key: dk,
         label: dk.slice(5),
-        loggedDays: entry && entry.meals.length > 0 ? 1 : 0,
-        totals: entry ? entry.totals : createEmptyNutrients()
-      });
-    }
-    return points;
+        loggedDays: 1,
+        totals: dayMap.get(dk).totals
+      }));
   }
 
   if (granularity === 'weekly') {
-    const thisWeek = getWeekStartKey(todayKey);
-    let totalWeeks = 12;
-    if (windowKey === '7d') totalWeeks = 2;
-    else if (windowKey === '30d') totalWeeks = 5;
-    else if (windowKey === '90d') totalWeeks = 13;
-    else if (earliestKey) {
-      const earliestWeek = getWeekStartKey(earliestKey);
-      const diffWeeks = Math.round((dateKeyToNoonMs(thisWeek) - dateKeyToNoonMs(earliestWeek)) / (7 * msPerDay));
-      totalWeeks = Math.max(4, Math.min(52, diffWeeks + 1));
-    }
+    const thisWeekStart = getWeekStartKey(todayKey);
+    const lastCompleteWeekStart = addDays(thisWeekStart, -7);
+    const earliestWeekStart = getWeekStartKey(earliestKey);
+    const firstCompleteWeekStart =
+      earliestKey === earliestWeekStart ? earliestWeekStart : addDays(earliestWeekStart, 7);
+
+    const weeksBackMap = { '7d': 7, '30d': 28, '90d': 91 };
+    const weeksBack = weeksBackMap[windowKey] || null;
+    const windowStart = weeksBack ? addDays(thisWeekStart, -weeksBack) : firstCompleteWeekStart;
+    let startWeek = windowStart > firstCompleteWeekStart ? windowStart : firstCompleteWeekStart;
+    const minStart = addDays(lastCompleteWeekStart, -51 * 7);
+    if (startWeek < minStart) startWeek = minStart;
+    if (startWeek > lastCompleteWeekStart) return [];
 
     const points = [];
-    for (let w = totalWeeks - 1; w >= 0; w--) {
-      const startKey = addDays(thisWeek, -w * 7);
+    let cursor = startWeek;
+    let guard = 0;
+    while (cursor <= lastCompleteWeekStart && guard < 60) {
       const dayTotals = [];
       for (let d = 0; d < 7; d++) {
-        const dk = addDays(startKey, d);
+        const dk = addDays(cursor, d);
         const entry = dayMap.get(dk);
         if (entry && entry.meals.length > 0) dayTotals.push(entry.totals);
       }
-      const sum = sumNutrientList(dayTotals);
-      const avg = dayTotals.length > 0 ? scaleNutrients(sum, 1 / dayTotals.length) : createEmptyNutrients();
-      points.push({
-        key: startKey,
-        label: startKey.slice(5),
-        loggedDays: dayTotals.length,
-        totals: avg
-      });
+      if (dayTotals.length > 0) {
+        const sum = sumNutrientList(dayTotals);
+        points.push({
+          key: cursor,
+          label: cursor.slice(5),
+          loggedDays: dayTotals.length,
+          totals: scaleNutrients(sum, 1 / dayTotals.length)
+        });
+      }
+      cursor = addDays(cursor, 7);
+      guard++;
     }
     return points;
   }
 
-  // Monthly
-  const now = new Date();
-  let totalMonths = 12;
-  if (windowKey === '7d') totalMonths = 2;
-  else if (windowKey === '30d') totalMonths = 2;
-  else if (windowKey === '90d') totalMonths = 3;
-  else if (earliestKey) {
-    const [ey, em] = earliestKey.split('-').map(Number);
-    const diffMonths = (now.getFullYear() - ey) * 12 + (now.getMonth() + 1 - em);
-    totalMonths = Math.max(3, Math.min(24, diffMonths + 1));
+  // Monthly — strict full calendar months (1st to month-end)
+  const [ty, tm] = todayKey.split('-').map(Number);
+  const [ey, em, ed] = earliestKey.split('-').map(Number);
+  const currentMonthIdx = ty * 12 + (tm - 1);
+  const lastCompleteMonthIdx = currentMonthIdx - 1;
+  const earliestMonthIdx = ey * 12 + (em - 1);
+  const firstCompleteMonthIdx = ed === 1 ? earliestMonthIdx : earliestMonthIdx + 1;
+
+  let windowStartIdx = firstCompleteMonthIdx;
+  if (windowKey === '7d' || windowKey === '30d') windowStartIdx = lastCompleteMonthIdx;
+  else if (windowKey === '90d') windowStartIdx = lastCompleteMonthIdx - 2;
+
+  const startIdx = Math.max(firstCompleteMonthIdx, windowStartIdx, lastCompleteMonthIdx - 23);
+  if (startIdx > lastCompleteMonthIdx) return [];
+
+  const byMonth = new Map();
+  for (const dk of loggedDates) {
+    const mk = getMonthKey(dk);
+    if (!byMonth.has(mk)) byMonth.set(mk, []);
+    byMonth.get(mk).push(dayMap.get(dk).totals);
   }
 
-  const monthBuckets = [];
-  for (let m = totalMonths - 1; m >= 0; m--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - m, 1, 12, 0, 0);
-    const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    const label = d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
-    monthBuckets.push({ key: mKey, label, dayTotals: [] });
+  const points = [];
+  for (let idx = startIdx; idx <= lastCompleteMonthIdx; idx++) {
+    const y = Math.floor(idx / 12);
+    const m0 = idx % 12;
+    const mKey = `${y}-${String(m0 + 1).padStart(2, '0')}`;
+    const dayTotals = byMonth.get(mKey);
+    if (!dayTotals || dayTotals.length === 0) continue;
+    const label = new Date(y, m0, 1, 12, 0, 0).toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+    const sum = sumNutrientList(dayTotals);
+    points.push({
+      key: mKey,
+      label,
+      loggedDays: dayTotals.length,
+      totals: scaleNutrients(sum, 1 / dayTotals.length)
+    });
   }
-  const bucketMap = new Map(monthBuckets.map((b) => [b.key, b]));
-  for (const [dk, entry] of dayMap.entries()) {
-    if (entry.meals.length === 0) continue;
-    const mk = getMonthKey(dk);
-    if (bucketMap.has(mk)) bucketMap.get(mk).dayTotals.push(entry.totals);
-  }
-  return monthBuckets.map((b) => {
-    const sum = sumNutrientList(b.dayTotals);
-    const avg = b.dayTotals.length > 0 ? scaleNutrients(sum, 1 / b.dayTotals.length) : createEmptyNutrients();
-    return {
-      key: b.key,
-      label: b.label,
-      loggedDays: b.dayTotals.length,
-      totals: avg
-    };
-  });
+  return points;
 }
 
 export function computeWeightEstimates(meals = [], weighIns = [], profile) {
