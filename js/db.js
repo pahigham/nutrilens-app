@@ -1,4 +1,9 @@
-import { DEFAULT_PROFILE, DEFAULT_SETTINGS } from './constants.js';
+import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_PROFILE,
+  DEFAULT_SETTINGS,
+  DEPRECATED_GEMINI_MODELS
+} from './constants.js';
 
 const DB_NAME = 'nutrilens_db';
 const DB_VERSION = 1;
@@ -204,7 +209,18 @@ export async function requestPersistentStorage() {
 }
 
 export async function loadInitialAppState() {
-  const [meals, weighIns, profile, settings, syncState, deletedIds, alertState, customFoods] = await Promise.all([
+  const [
+    meals,
+    weighIns,
+    profile,
+    settings,
+    syncState,
+    deletedIds,
+    alertState,
+    customFoods,
+    aiMemory,
+    geminiModelCatalog
+  ] = await Promise.all([
     getAllMeals(),
     getAllWeighIns(),
     getMeta('profile', null),
@@ -212,7 +228,9 @@ export async function loadInitialAppState() {
     getMeta('syncState', null),
     getMeta('deletedIds', null),
     getMeta('alertState', null),
-    getMeta('customFoods', [])
+    getMeta('customFoods', []),
+    getMeta('aiMemory', []),
+    getMeta('geminiModelCatalog', null)
   ]);
 
   const mergedProfile = {
@@ -235,6 +253,19 @@ export async function loadInitialAppState() {
     }
   };
 
+  let settingsMigrated = false;
+  if (!mergedSettings.geminiModel || DEPRECATED_GEMINI_MODELS.includes(mergedSettings.geminiModel)) {
+    mergedSettings.geminiModel = DEFAULT_GEMINI_MODEL;
+    settingsMigrated = true;
+  }
+  if (typeof mergedSettings.aiMemoryEnabled !== 'boolean') {
+    mergedSettings.aiMemoryEnabled = true;
+    settingsMigrated = true;
+  }
+  if (settingsMigrated) {
+    setMeta('settings', mergedSettings).catch(() => {});
+  }
+
   const mergedSyncState = {
     status: mergedSettings.github.enabled ? 'idle' : 'local',
     lastSyncedAt: null,
@@ -249,7 +280,8 @@ export async function loadInitialAppState() {
   const normalizedDeletedIds = {
     meals: { ...(deletedIds?.meals || {}) },
     weighIns: { ...(deletedIds?.weighIns || {}) },
-    customFoods: { ...(deletedIds?.customFoods || {}) }
+    customFoods: { ...(deletedIds?.customFoods || {}) },
+    aiMemory: { ...(deletedIds?.aiMemory || {}) }
   };
 
   const normalizedAlertState = {
@@ -259,6 +291,7 @@ export async function loadInitialAppState() {
   };
 
   const normalizedCustomFoods = Array.isArray(customFoods) ? customFoods : [];
+  const normalizedAIMemory = Array.isArray(aiMemory) ? aiMemory : [];
 
   const secrets = readSecrets();
   const mirror = readMirror();
@@ -273,6 +306,8 @@ export async function loadInitialAppState() {
     deletedIds: normalizedDeletedIds,
     alertState: normalizedAlertState,
     customFoods: normalizedCustomFoods,
+    aiMemory: normalizedAIMemory,
+    geminiModelCatalog: geminiModelCatalog || null,
     mirror
   };
 }

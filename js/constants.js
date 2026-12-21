@@ -116,12 +116,27 @@ export const DIETARY_PATTERNS = {
   }
 };
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const MODEL_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+export const DEPRECATED_GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-3.5-flash'
+];
+
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Default)' },
-  { id: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite' },
-  { id: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite' },
-  { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
-  { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (gemini-3.8-flash) — Default' },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon (gemini-4-argon)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (gemini-4-carbon)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (gemini-4-neon)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (gemini-4-hydrogen)' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (gemini-3.6-flash)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite)' },
   { id: 'custom', label: 'Custom model ID…' }
 ];
 
@@ -142,8 +157,9 @@ export const DEFAULT_PROFILE = {
 
 export const DEFAULT_SETTINGS = {
   theme: 'system',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: DEFAULT_GEMINI_MODEL,
   customGeminiModel: '',
+  aiMemoryEnabled: true,
   includeSecretsInBackups: false,
   github: {
     enabled: false,

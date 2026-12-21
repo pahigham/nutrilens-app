@@ -1,4 +1,4 @@
-import { MEAL_TYPES, NUTRIENTS } from '../constants.js';
+import { DEFAULT_GEMINI_MODEL, MEAL_TYPES, NUTRIENTS } from '../constants.js';
 import {
   CUSTOM_FOOD_ICON_CHOICES,
   FOOD_CATEGORIES,
@@ -150,7 +150,7 @@ export class LogMealView {
     if (settings.geminiModel === 'custom' && settings.customGeminiModel) {
       return settings.customGeminiModel.trim();
     }
-    return settings.geminiModel || 'gemini-2.5-flash';
+    return settings.geminiModel || DEFAULT_GEMINI_MODEL;
   }
 
   async runAnalysis() {
@@ -180,7 +180,10 @@ export class LogMealView {
         audio: this.audio,
         transcript: this.transcript.trim(),
         mealTypeHint: this.mealTypeHint,
-        dietaryPattern: state.profile.dietaryPattern
+        dietaryPattern: state.profile.dietaryPattern,
+        meals: state.meals,
+        aiMemory: state.aiMemory,
+        useMemory: state.settings?.aiMemoryEnabled !== false
       });
 
       const thumb = this.frames[0]?.dataUrl
@@ -200,7 +203,8 @@ export class LogMealView {
         confidenceReason: result.confidenceReason,
         assumptions: result.assumptions,
         thumbnailDataUrl: thumb,
-        items: result.items
+        items: result.items,
+        learnedNotes: (result.learnedNotes || []).map((ln) => ({ ...ln, selected: true }))
       };
       this.onDeactivate();
       this.ctx.toast('Meal analyzed! Review portions & details below.', 'success');
@@ -245,7 +249,10 @@ export class LogMealView {
           }))
         },
         correctiveNote: this.correctiveNote.trim(),
-        dietaryPattern: state.profile.dietaryPattern
+        dietaryPattern: state.profile.dietaryPattern,
+        meals: state.meals,
+        aiMemory: state.aiMemory,
+        useMemory: state.settings?.aiMemoryEnabled !== false
       });
 
       this.reviewDraft = {
@@ -254,7 +261,10 @@ export class LogMealView {
         confidence: revised.confidence,
         confidenceReason: revised.confidenceReason,
         assumptions: revised.assumptions,
-        items: revised.items
+        items: revised.items,
+        learnedNotes: (revised.learnedNotes && revised.learnedNotes.length > 0)
+          ? revised.learnedNotes.map((ln) => ({ ...ln, selected: true }))
+          : (this.reviewDraft.learnedNotes || [])
       };
       this.reviewItemScaleRefs.clear();
       this.correctiveNote = '';
@@ -298,6 +308,25 @@ export class LogMealView {
     };
 
     await this.ctx.saveMeal(meal);
+
+    const selectedNotes = (this.reviewDraft.learnedNotes || []).filter(
+      (ln) => ln && ln.selected && ln.foodName && ln.note
+    );
+    for (const ln of selectedNotes) {
+      await this.ctx.saveAIMemoryNote(
+        {
+          foodName: ln.foodName,
+          referencePortion: ln.referencePortion || '1 serving',
+          note: ln.note,
+          source: 'label'
+        },
+        { silent: true }
+      );
+    }
+    if (selectedNotes.length > 0) {
+      this.ctx.toast(`Remembered ${selectedNotes.length} label note(s) for future AI scans.`, 'info');
+    }
+
     this.resetDraft();
     this.ctx.navigate('today');
   }
@@ -1375,10 +1404,16 @@ export class LogMealView {
             <h2 class="card-title">${this.editingMealId ? 'Edit Meal' : 'Review & Edit Before Saving'}</h2>
             <p class="card-subtitle">Adjust portion consumed, edit items inline, or re-analyze with a note.</p>
           </div>
-          <div class="btn-row">
-            <span class="badge ${confClass}">${escapeHtml(draft.confidence)} confidence</span>
-            <button type="button" id="btn-cancel-review-top" class="btn btn-xs btn-ghost">${this.editingMealId ? 'Cancel' : '← Log Meal'}</button>
-          </div>
+          <span class="badge ${confClass}">${escapeHtml(draft.confidence)} confidence</span>
+        </div>
+
+        <div class="btn-row" style="margin-bottom: 12px;">
+          <button type="button" id="btn-save-meal-top" class="btn btn-primary" style="flex: 1;">
+            ${this.editingMealId ? 'Update Meal' : 'Save Meal'}
+          </button>
+          <button type="button" id="btn-cancel-review-top" class="btn btn-ghost">
+            ${this.editingMealId ? 'Cancel' : '← Log Meal'}
+          </button>
         </div>
 
         <div class="form-grid form-grid-2">
@@ -1453,6 +1488,24 @@ export class LogMealView {
             `).join('')}
           </div>
         </div>
+
+        ${Array.isArray(draft.learnedNotes) && draft.learnedNotes.length > 0 ? `
+          <div class="card-muted" style="margin-top: 12px; border-color: rgba(15, 118, 110, 0.35);">
+            <div class="section-label">Remember for Future AI Scans</div>
+            <div class="small muted" style="margin-bottom: 6px;">Checked notes are saved to AI Food &amp; Label Memory (synced via GitHub) so Gemini reuses them automatically next time.</div>
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+              ${draft.learnedNotes.map((ln, idx) => `
+                <label class="switch-row" style="align-items: flex-start; gap: 10px; padding: 6px 8px; background: var(--surface); border-radius: var(--radius-sm); border: 1px solid var(--border);">
+                  <span class="small" style="flex: 1;">
+                    <strong>${escapeHtml(ln.foodName)}</strong> <span class="muted">(per ${escapeHtml(ln.referencePortion || '1 serving')})</span>:
+                    ${escapeHtml(ln.note)}
+                  </span>
+                  <input type="checkbox" class="switch-input" data-learned-note-idx="${idx}" ${ln.selected !== false ? 'checked' : ''}>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
       </div>
 
       <!-- Itemized Breakdown with Inline Edit -->
@@ -1720,7 +1773,17 @@ export class LogMealView {
       this.correctiveNote = e.target.value;
     });
 
+    this.container.querySelectorAll('[data-learned-note-idx]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const idx = Number(chk.getAttribute('data-learned-note-idx'));
+        if (this.reviewDraft?.learnedNotes?.[idx]) {
+          this.reviewDraft.learnedNotes[idx].selected = chk.checked;
+        }
+      });
+    });
+
     this.container.querySelector('#btn-reanalyze')?.addEventListener('click', () => this.runReanalysis());
+    this.container.querySelector('#btn-save-meal-top')?.addEventListener('click', () => this.saveReviewedMeal());
     this.container.querySelector('#btn-save-meal')?.addEventListener('click', () => this.saveReviewedMeal());
     this.container.querySelector('#btn-discard-review')?.addEventListener('click', () => this.cancelReview());
     this.container.querySelector('#btn-cancel-review-top')?.addEventListener('click', () => this.cancelReview());

@@ -11,6 +11,7 @@ import {
 } from '../backup.js';
 import {
   ACTIVITY_LEVELS,
+  DEFAULT_GEMINI_MODEL,
   DIETARY_PATTERNS,
   GEMINI_MODELS,
   NUTRIENTS,
@@ -42,6 +43,8 @@ export class SettingsView {
     this.cloudBackups = [];
     this.cloudLoading = false;
     this.cloudError = '';
+    this.refreshingModels = false;
+    this.aiMemoryOpen = false;
     this.folderStatus = { supported: isFileSystemAccessSupported(), linked: false, permission: 'none', name: '' };
   }
 
@@ -74,10 +77,36 @@ export class SettingsView {
     const ftIn = cmToFtIn(profile.heightCm);
     const displayWeight = isImperial ? roundTo(kgToLbs(profile.startingWeightKg), 1) : roundTo(profile.startingWeightKg, 1);
 
+    const catalog = state.geminiModelCatalog;
+    const hasLiveCatalog = Boolean(catalog?.models?.length);
+    const baseModels = hasLiveCatalog
+      ? catalog.models
+      : GEMINI_MODELS.filter((m) => m.id !== 'custom');
+    const selectedMissingFromLive =
+      hasLiveCatalog &&
+      settings.geminiModel &&
+      settings.geminiModel !== 'custom' &&
+      !baseModels.some((m) => m.id === settings.geminiModel);
+
+    const modelOptions = [...baseModels];
+    if (
+      settings.geminiModel &&
+      settings.geminiModel !== 'custom' &&
+      !modelOptions.some((m) => m.id === settings.geminiModel)
+    ) {
+      modelOptions.unshift({
+        id: settings.geminiModel,
+        label: `${settings.geminiModel}${hasLiveCatalog ? ' (may be unavailable)' : ''}`
+      });
+    }
+    modelOptions.push({ id: 'custom', label: 'Custom model ID…' });
+
+    const aiMemoryList = Array.isArray(state.aiMemory) ? state.aiMemory : [];
+
     const activeModelId =
       settings.geminiModel === 'custom'
         ? (settings.customGeminiModel || 'custom model')
-        : (settings.geminiModel || 'gemini-2.5-flash');
+        : (settings.geminiModel || DEFAULT_GEMINI_MODEL);
 
     this.container.innerHTML = `
       <!-- 1. Gemini AI Configuration -->
@@ -103,7 +132,7 @@ export class SettingsView {
             <div class="field">
               <label class="field-label" for="set-gemini-model">Gemini Model</label>
               <select id="set-gemini-model" class="select">
-                ${GEMINI_MODELS.map((m) => `<option value="${m.id}" ${settings.geminiModel === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+                ${modelOptions.map((m) => `<option value="${escapeHtml(m.id)}" ${settings.geminiModel === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
               </select>
             </div>
             <div class="field ${settings.geminiModel === 'custom' ? '' : 'hidden'}" id="custom-model-wrap">
@@ -112,9 +141,74 @@ export class SettingsView {
             </div>
           </div>
 
+          <div class="small muted">
+            ${hasLiveCatalog
+              ? `Live model list updated ${formatRelativeTime(catalog.fetchedAt)} (${catalog.models.length} models). Auto-refreshes every 24h.`
+              : 'Using built-in model list — save an API key or tap Refresh Models to fetch Google\'s live list.'}
+          </div>
+
+          ${selectedMissingFromLive ? `
+            <div class="card-muted small" style="border-color: rgba(217, 119, 6, 0.45); color: var(--warning);">
+              <strong>Heads up:</strong> Selected model <code>${escapeHtml(settings.geminiModel)}</code> was not found in Google's current list — pick a current model above and save.
+            </div>
+          ` : ''}
+
           <div class="btn-row">
             <button type="button" id="btn-save-ai" class="btn btn-primary">Save AI Settings</button>
+            <button type="button" id="btn-refresh-models" class="btn btn-secondary" ${this.refreshingModels ? 'disabled' : ''}>
+              ${this.refreshingModels ? 'Refreshing…' : 'Refresh Models'}
+            </button>
             <button type="button" id="btn-test-gemini" class="btn btn-secondary">Test Connection (${escapeHtml(activeModelId)})</button>
+          </div>
+
+          <div style="border-top: 1px solid var(--border); padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px;">
+            <label class="switch-row">
+              <span class="small"><strong>AI Meal &amp; Label Memory</strong> — reuse past meals &amp; saved carton labels during Gemini scans (syncs via GitHub)</span>
+              <input id="set-ai-memory-enabled" type="checkbox" class="switch-input" ${settings.aiMemoryEnabled !== false ? 'checked' : ''}>
+            </label>
+            <details id="ai-memory-details" ${this.aiMemoryOpen ? 'open' : ''}>
+              <summary>AI Food &amp; Label Memory (${aiMemoryList.length} saved)</summary>
+              <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px;">
+                ${aiMemoryList.length === 0 ? `
+                  <div class="card-muted small muted">
+                    No saved product/label notes yet. Show Gemini a nutrition label photo or tell it exact numbers (e.g., "42 kcal per 100ml"), or add one manually below.
+                  </div>
+                ` : `
+                  <div class="backup-list">
+                    ${aiMemoryList.map((m) => `
+                      <div class="backup-row">
+                        <div class="backup-row-top">
+                          <div style="flex: 1; min-width: 0;">
+                            <strong>${escapeHtml(m.foodName)}</strong>
+                            <span class="badge badge-info" style="margin-left: 6px;">per ${escapeHtml(m.referencePortion || '1 serving')}</span>
+                            <div class="small muted" style="margin-top: 2px;">${escapeHtml(m.note)}</div>
+                          </div>
+                          <button type="button" class="btn btn-xs btn-ghost" data-del-ai-memory="${escapeHtml(m.id)}" aria-label="Delete ${escapeHtml(m.foodName)} memory">Delete</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+                <div class="card-muted form-grid" style="margin-top: 4px;">
+                  <div class="small"><strong>+ Add Food / Label Note</strong></div>
+                  <div class="form-grid form-grid-2">
+                    <div class="field">
+                      <label class="field-label" for="mem-food-name">Food / Brand Name</label>
+                      <input id="mem-food-name" type="text" class="input input-sm" placeholder="e.g., Orange Juice (Carton)">
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="mem-ref-portion">Reference Portion</label>
+                      <input id="mem-ref-portion" type="text" class="input input-sm" placeholder="e.g., 100 ml">
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="mem-note">Nutrition / Portion Details</label>
+                    <input id="mem-note" type="text" class="input input-sm" placeholder="e.g., 42 kcal, 9g carbs, 0.7g protein, 0g fat, 8g sugars">
+                  </div>
+                  <button type="button" id="btn-add-ai-memory" class="btn btn-xs btn-secondary" style="align-self: flex-start;">Save Food Note</button>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </div>
@@ -565,7 +659,7 @@ export class SettingsView {
       const custEl = this.container.querySelector('#set-custom-model');
       const wrap = this.container.querySelector('#custom-model-wrap');
       const testBtn = this.container.querySelector('#btn-test-gemini');
-      const sel = selEl?.value || 'gemini-2.5-flash';
+      const sel = selEl?.value || DEFAULT_GEMINI_MODEL;
       const cust = custEl?.value.trim() || '';
       if (wrap) wrap.classList.toggle('hidden', sel !== 'custom');
       if (testBtn && !testBtn.disabled) {
@@ -581,8 +675,58 @@ export class SettingsView {
       const apiKey = this.container.querySelector('#set-gemini-key').value.trim();
       const geminiModel = this.container.querySelector('#set-gemini-model').value;
       const customGeminiModel = this.container.querySelector('#set-custom-model').value.trim();
-      await this.ctx.saveAISettings({ apiKey, geminiModel, customGeminiModel });
+      const aiMemoryEnabled = Boolean(this.container.querySelector('#set-ai-memory-enabled')?.checked);
+      await this.ctx.saveAISettings({ apiKey, geminiModel, customGeminiModel, aiMemoryEnabled });
       this.render();
+    });
+
+    this.container.querySelector('#btn-refresh-models')?.addEventListener('click', async (e) => {
+      const apiKey = this.container.querySelector('#set-gemini-key')?.value.trim() || '';
+      const btn = e.currentTarget;
+      this.refreshingModels = true;
+      btn.disabled = true;
+      btn.textContent = 'Refreshing…';
+      try {
+        await this.ctx.refreshGeminiModels({ force: true, apiKeyOverride: apiKey || null });
+      } finally {
+        this.refreshingModels = false;
+        const liveBtn = this.container.querySelector('#btn-refresh-models');
+        if (liveBtn) {
+          liveBtn.disabled = false;
+          liveBtn.textContent = 'Refresh Models';
+        }
+      }
+    });
+
+    this.container.querySelector('#set-ai-memory-enabled')?.addEventListener('change', async (e) => {
+      await this.ctx.updateSettings({ aiMemoryEnabled: e.target.checked });
+    });
+
+    const memDetailsEl = this.container.querySelector('#ai-memory-details');
+    memDetailsEl?.addEventListener('toggle', () => {
+      this.aiMemoryOpen = memDetailsEl.open;
+    });
+
+    this.container.querySelector('#btn-add-ai-memory')?.addEventListener('click', async () => {
+      const foodName = this.container.querySelector('#mem-food-name')?.value.trim() || '';
+      const referencePortion = this.container.querySelector('#mem-ref-portion')?.value.trim() || '1 serving';
+      const note = this.container.querySelector('#mem-note')?.value.trim() || '';
+      if (!foodName || !note) {
+        this.ctx.toast('Enter both a food name and nutrition/portion details.', 'warning');
+        return;
+      }
+      this.aiMemoryOpen = true;
+      await this.ctx.saveAIMemoryNote({ foodName, referencePortion, note, source: 'manual' });
+      this.render();
+    });
+
+    this.container.querySelectorAll('[data-del-ai-memory]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-del-ai-memory');
+        this.aiMemoryOpen = true;
+        await this.ctx.removeAIMemoryNote(id);
+        this.render();
+      });
     });
 
     this.container.querySelector('#btn-test-gemini')?.addEventListener('click', async (e) => {

@@ -4,6 +4,7 @@ import {
   fetchGitHubBackupContent,
   restoreFromPayload
 } from './backup.js';
+import { MODEL_CATALOG_TTL_MS } from './constants.js';
 import {
   deleteMeal,
   deleteWeighIn,
@@ -20,6 +21,7 @@ import {
 } from './db.js';
 import { buildDemoDataset } from './demoData.js';
 import { SUPPLEMENT_PRESETS } from './foods.js';
+import { fetchAvailableGeminiModels } from './gemini.js';
 import { evaluateNutritionalFlags, getAlertId } from './nutrition.js';
 import {
   escapeHtml,
@@ -86,6 +88,9 @@ class NutriLensApp {
       updateSettings: (patch) => this.updateSettings(patch),
       setTheme: (theme) => this.setTheme(theme),
       saveAISettings: (cfg) => this.saveAISettings(cfg),
+      refreshGeminiModels: (opts) => this.refreshGeminiModels(opts),
+      saveAIMemoryNote: (note, opts) => this.saveAIMemoryNote(note, opts),
+      removeAIMemoryNote: (id) => this.removeAIMemoryNote(id),
       saveGitHubConfig: (cfg, opts) => this.saveGitHubConfig(cfg, opts),
       syncGitHubNow: () => this.backupController.triggerCloudSyncNow('manual'),
       backupAndSyncNow: () => this.backupAndSyncNow(),
@@ -114,6 +119,10 @@ class NutriLensApp {
     this.updateSyncPill();
     this.updateAlertBadge();
     this.navigate('today');
+
+    if (this.state.secrets?.geminiApiKey && navigator.onLine) {
+      this.refreshGeminiModels({ silent: true }).catch(() => {});
+    }
 
     if (
       this.state.settings?.github?.enabled &&
@@ -149,6 +158,7 @@ class NutriLensApp {
     if (stats.removedMeals) parts.push(`${stats.removedMeals} deleted`);
     if (stats.pulledWeighIns) parts.push(`${stats.pulledWeighIns} weigh-in(s)`);
     if (stats.pulledCustomFoods) parts.push(`${stats.pulledCustomFoods} saved food(s)`);
+    if (stats.pulledAIMemory) parts.push(`${stats.pulledAIMemory} AI note(s)`);
     if (stats.profilePulled) parts.push('profile');
     if (stats.alertStatePulled && parts.length === 0) parts.push('alerts');
     if (parts.length > 0) {
@@ -530,11 +540,116 @@ class NutriLensApp {
     this.updateSyncPill();
   }
 
-  async saveAISettings({ apiKey, geminiModel, customGeminiModel }) {
+  async saveAISettings({ apiKey, geminiModel, customGeminiModel, aiMemoryEnabled }) {
+    const prevKey = this.state.secrets?.geminiApiKey || '';
     this.state.secrets.geminiApiKey = apiKey;
     writeSecrets(this.state.secrets);
-    await this.updateSettings({ geminiModel, customGeminiModel });
+    const patch = { geminiModel, customGeminiModel };
+    if (typeof aiMemoryEnabled === 'boolean') {
+      patch.aiMemoryEnabled = aiMemoryEnabled;
+    }
+    await this.updateSettings(patch);
     this.showToast('AI settings saved locally.', 'success');
+    if (
+      apiKey &&
+      navigator.onLine &&
+      (apiKey !== prevKey || !this.state.geminiModelCatalog?.models?.length)
+    ) {
+      this.refreshGeminiModels({ force: true, silent: true, apiKeyOverride: apiKey }).catch(() => {});
+    }
+  }
+
+  async refreshGeminiModels({ force = false, silent = false, apiKeyOverride = null } = {}) {
+    const apiKey = String(apiKeyOverride ?? this.state.secrets?.geminiApiKey ?? '').trim();
+    if (!apiKey) {
+      if (!silent) this.showToast('Enter a Gemini API key first.', 'warning');
+      return { ok: false, skipped: true };
+    }
+    if (!navigator.onLine) {
+      if (!silent) this.showToast('Offline — cannot refresh Gemini model list.', 'warning');
+      return { ok: false, skipped: true };
+    }
+    const existing = this.state.geminiModelCatalog;
+    if (
+      !force &&
+      existing?.fetchedAt &&
+      Date.now() - existing.fetchedAt < MODEL_CATALOG_TTL_MS &&
+      Array.isArray(existing.models) &&
+      existing.models.length > 0
+    ) {
+      return { ok: true, cached: true };
+    }
+    try {
+      const catalog = await fetchAvailableGeminiModels(apiKey);
+      if (catalog.models.length > 0) {
+        this.state.geminiModelCatalog = catalog;
+        await setMeta('geminiModelCatalog', catalog);
+      }
+      if (this.activeView === 'settings') {
+        this.views.settings.render();
+      }
+      if (!silent) {
+        this.showToast(`Refreshed ${catalog.models.length} available Gemini model(s).`, 'success');
+      }
+      return { ok: true, count: catalog.models.length };
+    } catch (err) {
+      if (!silent) {
+        this.showToast(err.message || 'Could not refresh Gemini models.', 'error');
+      }
+      return { ok: false, error: err.message };
+    }
+  }
+
+  async saveAIMemoryNote(note, { silent = false } = {}) {
+    const foodName = String(note?.foodName || '').trim();
+    const noteText = String(note?.note || '').trim();
+    if (!foodName || !noteText) return null;
+    const referencePortion = String(note?.referencePortion || '1 serving').trim();
+
+    this.state.aiMemory = Array.isArray(this.state.aiMemory) ? this.state.aiMemory : [];
+    const normName = foodName.toLowerCase();
+    const existingIdx = this.state.aiMemory.findIndex(
+      (m) => (note.id && m.id === note.id) || String(m.foodName || '').trim().toLowerCase() === normName
+    );
+    const entry = {
+      id: existingIdx >= 0 ? this.state.aiMemory[existingIdx].id : (note.id || generateId('mem')),
+      foodName,
+      referencePortion,
+      note: noteText,
+      source: note.source || 'manual',
+      updatedAt: Date.now()
+    };
+    if (existingIdx >= 0) this.state.aiMemory[existingIdx] = entry;
+    else this.state.aiMemory.unshift(entry);
+    this.state.aiMemory.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+
+    this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {}, aiMemory: {} };
+    this.state.deletedIds.aiMemory = this.state.deletedIds.aiMemory || {};
+    delete this.state.deletedIds.aiMemory[entry.id];
+
+    await Promise.all([
+      setMeta('aiMemory', this.state.aiMemory),
+      setMeta('deletedIds', this.state.deletedIds)
+    ]);
+    if (!silent) {
+      this.showToast(`Saved AI memory for "${entry.foodName}".`, 'success');
+    }
+    this.refreshMirrorAndNotify('ai-memory-save');
+    return entry;
+  }
+
+  async removeAIMemoryNote(id) {
+    if (!id) return;
+    this.state.aiMemory = (this.state.aiMemory || []).filter((m) => m.id !== id);
+    this.state.deletedIds = this.state.deletedIds || { meals: {}, weighIns: {}, customFoods: {}, aiMemory: {} };
+    this.state.deletedIds.aiMemory = this.state.deletedIds.aiMemory || {};
+    this.state.deletedIds.aiMemory[id] = Date.now();
+    await Promise.all([
+      setMeta('aiMemory', this.state.aiMemory),
+      setMeta('deletedIds', this.state.deletedIds)
+    ]);
+    this.showToast('Removed AI memory note.');
+    this.refreshMirrorAndNotify('ai-memory-delete');
   }
 
   async saveGitHubConfig({ ownerRepo, branch, githubToken, enabled }, { silent = false } = {}) {
@@ -572,11 +687,12 @@ class NutriLensApp {
     this.state.meals = restored.meals;
     this.state.weighIns = restored.weighIns;
     this.state.customFoods = restored.customFoods || [];
+    this.state.aiMemory = restored.aiMemory || [];
     this.state.alertState = restored.alertState || { read: {}, dismissed: {}, restored: {} };
     this.state.profile = restored.profile;
     this.state.settings = restored.settings;
     this.state.secrets = restored.secrets;
-    this.state.deletedIds = restored.deletedIds || { meals: {}, weighIns: {}, customFoods: {} };
+    this.state.deletedIds = restored.deletedIds || { meals: {}, weighIns: {}, customFoods: {}, aiMemory: {} };
     this.applyTheme(this.state.settings.theme);
     this.updateAlertBadge();
     this.updateSyncPill();
